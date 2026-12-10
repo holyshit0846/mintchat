@@ -433,6 +433,7 @@ function renderMsgs(scroll) {
       if (S.selMsg === msg.id && S.editMsg !== msg.id) tools += `<button data-act="editMsg" data-id="${msg.id}">수정</button><button data-act="copyMsg" data-id="${msg.id}">복사</button><button data-act="capStart" data-id="${msg.id}">캡처</button><button data-act="branch" data-id="${msg.id}">여기서 분기</button><button data-act="delMsg" data-id="${msg.id}">삭제</button>`;
     }
     const picked = cap && cap.ids.has(msg.id);
+    if (msg.kind === 'narr') return `<div class="m narr ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div></div>`;
     return `<div class="m ${msg.role} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}">${avatar(who, 'sm')}<div class="body"><div class="name">${esc(who.name)}</div>${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
   }).join('') + (!cap && !S.gen && chat.messages.at(-1)?.role === 'user' ? `<div class="retry"><button class="btn sub sm" data-act="send">↻ 답변 생성</button></div>` : '')
     + (!chat.messages.length ? `<div class="empty">첫 메시지가 없는 캐릭터예요. 먼저 말을 걸어보세요.</div>` : '');
@@ -469,11 +470,37 @@ function introsOf(ch) {
   const greets = [ch.firstMes, ...String(ch.altGreetings || '').split(/^\s*---\s*$/m)].map(s => (s || '').trim()).filter(Boolean);
   return greets.map((g, i) => ({ id: 'i' + i, title: i ? `인트로 ${i + 1}` : '기본 인트로', situation: '', mes: g }));
 }
+const INTRO_MAX = 10000;
+const BLK = { char: '캐릭터', user: '플레이어', narr: '지문', img: '이미지' };
+// 블록 → 예전 형식의 한 덩어리 첫 메시지 (미리보기·호환용)
+const introLen = it => (it.blocks || []).reduce((n, b) => n + String(b.text || '').length, 0);
+function introBlockHTML(it, b, bi, ch) {
+  const g = b.type === 'img' && (ch.images || []).find(x => x.tag === b.tag);
+  const ph = b.type === 'user' ? '{{user}}의 대사나 행동' : b.type === 'narr' ? '상황 묘사, 배경 서술' : `${ch.name || '캐릭터'}의 대사와 행동 (*행동* "대사")`;
+  return `<div class="iblk t-${b.type}" data-bid="${b.id}" data-t="${b.type}" data-tag="${esc(b.tag || '')}">
+    <div class="iblk-h"><span class="iblk-t">${BLK[b.type]}</span>${b.type !== 'img' ? ['char', 'user', 'narr'].filter(t => t !== b.type).map(t => `<button class="lnk" data-act="iblkType" data-id="${it.id}" data-b="${b.id}" data-t="${t}">${BLK[t]}로</button>`).join('') : ''}
+      <span class="grow"></span><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="-1" aria-label="위로" ${bi ? '' : 'disabled'}>↑</button><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="1" aria-label="아래로">↓</button><button class="ib" data-act="iblkDel" data-id="${it.id}" data-b="${b.id}" aria-label="삭제">✕</button></div>
+    ${b.type === 'img' ? (g ? `<img class="iblk-img" src="${esc(g.img)}" alt="">` : `<button class="btn ghost sm" data-act="iblkImg" data-id="${it.id}" data-b="${b.id}">이미지 고르기</button>`) : `<textarea class="iblk-ta" rows="${b.type === 'narr' ? 3 : 4}" placeholder="${esc(ph)}">${escT(b.text || '')}</textarea>`}</div>`;
+}
+function blocksToMes(blocks) {
+  return (blocks || []).filter(b => b.type === 'char' || b.type === 'narr').map(b => b.type === 'narr' ? String(b.text || '').split('\n').map(l => l.trim() ? `*${l.trim().replace(/^\*|\*$/g, '')}*` : '').join('\n') : b.text || '').filter(t => t.trim()).join('\n\n');
+}
+function introMessages(ch, intro) {
+  const st = ch.statusOn && statusCfgOf(ch).showInIntro ? initialStatusBlock(ch) : '';
+  let msgs;
+  if (intro?.blocks?.some(b => (b.text || '').trim() || (b.type === 'img' && b.tag))) {
+    msgs = intro.blocks.filter(b => (b.text || '').trim() || (b.type === 'img' && b.tag)).map((b, i) => ({
+      id: uid(), role: b.type === 'user' ? 'user' : 'assistant', kind: b.type === 'narr' ? 'narr' : undefined,
+      swipes: [b.type === 'img' ? `<img:${b.tag}>` : String(b.text).trim()], sel: 0, t: Date.now() + i }));
+  } else msgs = intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim()], sel: 0, t: Date.now() }] : [];
+  const lastA = [...msgs].reverse().find(m => m.role === 'assistant' && m.kind !== 'narr') || [...msgs].reverse().find(m => m.role === 'assistant');
+  if (st && lastA) lastA.swipes[0] += st;
+  return msgs;
+}
 function makeChat(ch, introIdx = 0) {
   const intro = introsOf(ch)[introIdx];
   return { id: uid(), charId: ch.id, title: `${fmtDate(Date.now())} ${intro?.title && introsOf(ch).length > 1 ? intro.title : '대화'}`, createdAt: Date.now(), updatedAt: Date.now(),
-    situation: intro?.situation || '', memory: { summary: '', events: [], upto: 0 },
-    messages: intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim() + (ch.statusOn && statusCfgOf(ch).showInIntro ? initialStatusBlock(ch) : '')], sel: 0, t: Date.now() }] : [] };
+    situation: intro?.situation || '', memory: { summary: '', events: [], upto: 0 }, messages: introMessages(ch, intro) };
 }
 async function startNewChat(ch, replace) {
   const intros = introsOf(ch);
@@ -641,7 +668,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
   ].join('\n'), ch).trim();
   const recent = hist.slice(-Math.max(2, st.contextCount));
   const maxTokens = r.length === '길게' ? Math.max(st.maxTokens, 2500) : st.maxTokens;
-  return { system, messages: recent.map(m => ({ role: m.role, content: sub(m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch) })), lore, maxTokens };
+  return { system, messages: recent.map(m => ({ role: m.role, content: sub(m.kind === 'narr' ? blocksToMes([{ type: 'narr', text: m.swipes[m.sel] }]) : m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch) })), lore, maxTokens };
 }
 function normalizeTurns(msgs) {
   const out = [];
@@ -977,6 +1004,7 @@ VIEWS.char = m => {
   if (!isNew && !charById(S.params.id)) { navBack(); return; }
   if (!ch.intros) ch.intros = clone(introsOf(ch)).map(x => ({ ...x, id: x.id || uid() }));
   if (!ch.intros.length) ch.intros.push({ id: uid(), title: '기본 인트로', situation: '', mes: '' });
+  for (const it of ch.intros) if (!Array.isArray(it.blocks)) it.blocks = it.mes?.trim() ? [{ id: uid(), type: 'char', text: it.mes }] : [{ id: uid(), type: 'char', text: '' }];
   ch.lore = ch.lore || []; ch.notes = ch.notes || []; ch.shortcuts = ch.shortcuts || []; ch.cast = ch.cast || []; ch.userProfiles = ch.userProfiles || []; ch.images = ch.images || [];
   ch.richCards = ch.richCards || {};
   if (!ch.statusCfg) ch.statusCfg = ch.statusFields ? clone(statusCfgOf(ch)) : { title: '', showInIntro: true, design: 'basic', bg: BG_PRESETS.slice(0, 3).map(([n, i, t]) => ({ id: uid(), name: n, icon: i, type: t, init: '' })), chars: CH_PRESETS.slice(0, 5).map(([n, i, t]) => ({ id: uid(), name: n, icon: i, type: t, init: n === '호감도' ? '15%' : '' })) };
@@ -999,7 +1027,9 @@ VIEWS.char = m => {
     ${ch.intros.map(it => `<div class="card intro" data-iid="${it.id}">
       <div class="row" style="margin-bottom:8px"><input type="text" class="i-title grow" value="${esc(it.title)}" placeholder="인트로 제목 (예: 비 오는 밤의 재회)">${ch.intros.length > 1 ? `<button class="btn sm danger" data-act="delIntro" data-id="${it.id}">삭제</button>` : ''}</div>
       <div class="field"><label>이 인트로의 상황 (선택)</label><textarea class="i-sit" rows="2" placeholder="이 시작에만 해당하는 상황 설명">${escT(it.situation)}</textarea></div>
-      <div class="field" style="margin:0"><label>첫 메시지</label><textarea class="i-mes" rows="5" placeholder="*나레이션은 별표 안에* &quot;대사는 큰따옴표 안에&quot;">${escT(it.mes)}</textarea></div></div>`).join('')}
+      <div class="ilabel"><span>첫 장면</span><span class="icount">${introLen(it)} / ${INTRO_MAX.toLocaleString()}</span></div>
+      <div class="iblks">${it.blocks.map((b, bi) => introBlockHTML(it, b, bi, ch)).join('')}</div>
+      <div class="iadd">${['char', 'user', 'narr', 'img'].map(t => `<button class="chipbtn" data-act="iblkAdd" data-id="${it.id}" data-t="${t}">${BLK[t]} +</button>`).join('')}</div></div></div>`).join('')}
     <button class="btn sub" style="width:100%;margin-bottom:16px" data-act="addIntro">${I.plus} 인트로 추가</button>
     <div class="field"><label for="f-startChoices">시작 선택지 (선택)</label><textarea id="f-startChoices" rows="3" placeholder="한 줄에 하나씩. 대화 시작 때 버튼으로 보여요.">${escT(ch.startChoices || '')}</textarea><span class="hint">예: *모른 척 지나간다* / "오랜만이야." / 우산을 씌워준다</span></div>`)}
   ${pane('스타일', `
@@ -1085,7 +1115,7 @@ function readCharForm() {
   for (const [k] of [...CHAR_FIELDS, ...CHAR_FIELDS2]) d[k] = $('#f-' + k).value;
   d.tags = $('#f-tags').value;
   d.startChoices = $('#f-startChoices').value; d.statusOn = $('#f-statusOn').checked;
-  d.intros = $$('.intro').map(c => ({ id: c.dataset.iid, title: $('.i-title', c).value.trim(), situation: $('.i-sit', c).value, mes: $('.i-mes', c).value }));
+  d.intros = $$('.intro').map(c => { const blocks = $$('.iblk', c).map(e => ({ id: e.dataset.bid, type: e.dataset.t, text: $('.iblk-ta', e)?.value ?? '', tag: e.dataset.tag || undefined })); return { id: c.dataset.iid, title: $('.i-title', c).value.trim(), situation: $('.i-sit', c).value, blocks, mes: blocksToMes(blocks) }; });
   d.firstMes = d.intros[0]?.mes || ''; d.altGreetings = '';
   d.loreIds = $$('.f-lore').filter(x => x.checked).map(x => x.value);
   d.loreAllConst = $('#f-loreAll').checked;
@@ -1271,6 +1301,14 @@ function csvToCast(rows) {
   }).filter(c => c.name);
 }
 function castToCSV(cast) { return '\ufeff' + [['이름', '설명'], ...cast.map(c => [c.name, c.desc || ''])].map(r => r.map(csvCell).join(',')).join('\r\n'); }
+function pickIntroImage() {
+  const d = S.params.draft; d.images = d.images || [];
+  return new Promise(res => {
+    window.__introImgRes = res;
+    sheet('인트로 이미지', `<div class="imggrid pick">${d.images.map(x => `<button class="imgitem" data-act="introImgPick" data-tag="${esc(x.tag)}"><img src="${esc(x.img)}" alt=""><span>${esc(x.tag)}</span></button>`).join('')}</div>
+      <button class="btn sub" style="width:100%;margin-top:10px" data-act="introImgNew">${I.plus} 새 이미지 올리기</button><p class="hint">올린 이미지는 ‘고급’ 탭의 상황별 이미지에도 함께 저장돼요.</p>`);
+  });
+}
 async function loadLoreCSV() {
   const f = await pickFile('.csv,.tsv,.txt,text/csv,text/tab-separated-values'); if (!f) return null;
   const entries = csvToEntries(parseCSV(await readTextAuto(f)));
@@ -1738,7 +1776,26 @@ const A = {
   cnAdd: () => { readCharForm(); S.params.draft.notes.push({ id: uid(), title: '', content: '', on: true }); renderMain(); const sc = $('#charScroll'); sc.scrollTop = sc.scrollHeight; },
   cnDel: d => { readCharForm(); S.params.draft.notes = S.params.draft.notes.filter(n => n.id !== d.id); renderMain(); },
   respReset: async () => { const chat = curChat(); delete chat.resp; await saveChat(chat); closeSheet(); toast('캐릭터 기본 스타일로 돌아갔어요'); },
-  addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '' }); renderMain(); },
+  addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '', blocks: [{ id: uid(), type: 'char', text: '' }] }); renderMain(); },
+  introImgPick: d => { closeSheet(); window.__introImgRes?.(d.tag); window.__introImgRes = null; },
+  introImgNew: async () => {
+    const f = await pickFile('image/*'); if (!f) return; const dd = S.params.draft;
+    let n = 1; while (dd.images.some(x => x.tag === `인트로 이미지 ${n}`)) n++;
+    const tag = `인트로 이미지 ${n}`; dd.images.push({ id: uid(), tag, img: await fileToImage(f, 900, false, 0.82) });
+    closeSheet(); window.__introImgRes?.(tag); window.__introImgRes = null;
+  },
+  iblkAdd: async d => {
+    readCharForm(); const it = S.params.draft.intros.find(x => x.id === d.id); if (!it) return;
+    if (introLen(it) >= INTRO_MAX) return toast(`인트로는 ${INTRO_MAX.toLocaleString()}자까지예요`, true);
+    const b = { id: uid(), type: d.t, text: '' };
+    if (d.t === 'img') { const tag = await pickIntroImage(); if (!tag) return; b.tag = tag; }
+    it.blocks.push(b); renderMain();
+    setTimeout(() => $(`.iblk[data-bid="${b.id}"] .iblk-ta`)?.focus(), 30);
+  },
+  iblkDel: d => { readCharForm(); const it = S.params.draft.intros.find(x => x.id === d.id); it.blocks = it.blocks.filter(b => b.id !== d.b); renderMain(); },
+  iblkType: d => { readCharForm(); const b = S.params.draft.intros.find(x => x.id === d.id).blocks.find(x => x.id === d.b); b.type = d.t; renderMain(); },
+  iblkMove: d => { readCharForm(); const bs = S.params.draft.intros.find(x => x.id === d.id).blocks, i = bs.findIndex(b => b.id === d.b), j = i + +d.d; if (j < 0 || j >= bs.length) return; [bs[i], bs[j]] = [bs[j], bs[i]]; renderMain(); },
+  iblkImg: async d => { readCharForm(); const tag = await pickIntroImage(); if (!tag) return; S.params.draft.intros.find(x => x.id === d.id).blocks.find(x => x.id === d.b).tag = tag; renderMain(); },
   delIntro: d => { readCharForm(); S.params.draft.intros = S.params.draft.intros.filter(x => x.id !== d.id); renderMain(); },
   pickAvatar: async () => {
     const f = await pickFile('image/*'); if (!f) return;
@@ -1866,6 +1923,12 @@ document.addEventListener('keydown', e => {
   if (e.target.id === 'inp' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); sendMessage(); }
 });
 document.addEventListener('input', e => {
+  if (e.target.classList?.contains('iblk-ta')) {
+    const card = e.target.closest('.intro'), tas = $$('.iblk-ta', card);
+    let total = tas.reduce((n, t) => n + t.value.length, 0);
+    if (total > INTRO_MAX) { e.target.value = e.target.value.slice(0, Math.max(0, e.target.value.length - (total - INTRO_MAX))); total = INTRO_MAX; }
+    const c = $('.icount', card); if (c) { c.textContent = `${total.toLocaleString()} / ${INTRO_MAX.toLocaleString()}`; c.classList.toggle('full', total >= INTRO_MAX); }
+  }
   const t = e.target;
   if (t.id === 'inp') {
     t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight) + 'px';
