@@ -241,6 +241,15 @@ function richHTML(a, body, ch) {
   if (t === 'board') return `<div class="rc rc-board"><div class="rc-bt">${esc(a.title || '제목 없음')}</div><div class="rc-meta">${esc(a.user || '익명')} · 조회 ${Math.floor(Math.random() * 900 + 100)}</div><div class="rc-body">${escT(main.join('\n')).replace(/\n/g, '<br>')}</div>${cm}</div>`;
   return `<div class="rc">${escT(body)}</div>`;
 }
+// 메시지 아래 장소·시간 줄 (상태창에서 뽑음)
+function metaLine(status) {
+  if (!status) return '';
+  const rows = status.flatMap(x => x.rows || []), bad = v => !v || /^[—\-]$/.test(v.trim());
+  const place = rows.find(([k, v]) => /장소|위치/.test(k) && !bad(v))?.[1];
+  const when = rows.filter(([k, v]) => /날짜|일시|시간|시각/.test(k) && !/다음|예정/.test(k) && !bad(v)).map(([, v]) => v).join(' ');
+  if (!place && !when) return '';
+  return `<div class="rf-meta">${place ? `<span>📍 ${esc(place)}</span>` : ''}${when ? `<span>🕒 ${esc(when)}</span>` : ''}</div>`;
+}
 // ---------- 리핀형 대화 화면: 나레이션은 본문처럼, 대사는 아바타+이름+말풍선 ----------
 const rfMode = ch => lookOf(ch).theme === 'chat';
 const aBodyHTML = (text, ch) => rfMode(ch) ? riffinHTML(text, ch) : fmtRich(text, ch);
@@ -400,6 +409,7 @@ function go(view, params = {}) {
 function navBack() { if (S.stack.length) history.back(); else { S.view = 'home'; S.params = {}; render(); } }
 window.addEventListener('popstate', () => {
   if ($('.sheet-bg')) { closeSheet(); history.pushState({ d: S.stack.length }, ''); return; } // 시트가 열려 있으면 시트만 닫기
+  if ($('.fulled')) { $$('.fulled').forEach(x => x.remove()); return; } // 전체 화면 편집 닫기
   if (S.capture) { S.capture = null; renderChat($('#main')); return; } // 캡처 모드만 종료
   const p = S.stack.pop();
   if (p) { S.view = p.view; S.params = p.params; } else { S.view = 'home'; S.params = {}; }
@@ -483,12 +493,20 @@ function renderChat(m) {
       `${ch.bgm?.data ? `<button class="ib" data-act="bgm" aria-label="배경음악" title="배경음악">${S.bgmChar === ch.id ? '⏸' : '🎵'}</button>` : ''}<button class="ib" data-act="chatMenu" aria-label="대화 메뉴">${I.more}</button>`);
   m.innerHTML = `${head}
   <div class="scroll chatbg" id="chatScroll"><div class="msgs" id="msgs"></div></div>
-  ${cap ? '<div class="composer"><div class="muted" style="text-align:center">캡처할 메시지를 눌러 고르세요</div></div>' : `<div class="composer">
+  ${cap ? '<div class="composer"><div class="muted" style="text-align:center">캡처할 메시지를 눌러 고르세요</div></div>' : `<div class="composer rfc">
     <div class="chips" id="chips"></div>
     <div class="in">
-      <button class="ib tool" data-act="suggest" title="추천 답변" aria-label="추천 답변">${I.bulb}</button>
-      <textarea id="inp" rows="1" placeholder="${esc(userName())}(으)로 메시지 보내기${isFinePointer ? ' (Shift+Enter 줄바꿈)' : ''} · / 단축어"></textarea>
+      <textarea id="inp" rows="1" placeholder="메시지를 입력해주세요"></textarea>
       <button class="send ${S.gen ? 'stop' : ''}" id="sendBtn" data-act="${S.gen ? 'stop' : 'send'}" aria-label="${S.gen ? '생성 중지' : '보내기'}">${S.gen ? I.stop : I.send}</button>
+    </div>
+    <div class="cbar">
+      <button class="cpill" data-act="profilePick">${avatar(userObj(), 'xs')}${esc(userName())}</button>
+      <button class="cpill" data-act="toolsSheet">⚏ 도구${chat.choiceMode ? ' <span class="cdot"></span>' : ''}</button>
+      <span class="grow"></span>
+      <button class="cic" data-act="chatSettings" aria-label="채팅 설정" title="채팅 설정">⚙</button>
+      <button class="cic" data-act="infoSheet" aria-label="정보" title="정보 · 기억">ⓘ</button>
+      <button class="cic" data-act="inpIns" data-v="/" aria-label="단축어" title="단축어">/</button>
+      <button class="cic" data-act="inpIns" data-v="*" aria-label="행동 지문 별표" title="*행동* 넣기">✳</button>
     </div></div>`}`;
   applyLook($('#chatScroll'), ch);
   renderMsgs(true); renderChips();
@@ -513,15 +531,20 @@ function renderMsgs(scroll) {
         + `<div id="st-${msg.id}">${typing ? '' : statusHTML(status, ch)}</div>`;
     }
     let tools = '';
-    if (!cap && !S.gen) {
-      if (isA && i === lastIdx && i > 0) tools = `<span class="swipe"><button data-act="swipe" data-d="-1" aria-label="이전 답변">‹</button>${msg.sel + 1}/${msg.swipes.length}<button data-act="swipe" data-d="1" aria-label="다른 답변 생성">›</button></span><button data-act="regen">↻ 재생성</button>`;
-      else if (isA && i === 0 && i === lastIdx && msg.swipes.length > 1) tools = `<span class="swipe"><button data-act="swipe" data-d="-1">‹</button>${msg.sel + 1}/${msg.swipes.length}<button data-act="swipe" data-d="1">›</button></span>`;
-      if (S.selMsg === msg.id && S.editMsg !== msg.id) tools += `<button data-act="editMsg" data-id="${msg.id}">수정</button><button data-act="copyMsg" data-id="${msg.id}">복사</button><button data-act="capStart" data-id="${msg.id}">캡처</button><button data-act="branch" data-id="${msg.id}">여기서 분기</button><button data-act="delMsg" data-id="${msg.id}">삭제</button>`;
+    if (!cap && !S.gen && isA && i === lastIdx) {
+      tools = `<button data-act="capStart" data-id="${msg.id}" aria-label="캡처" title="캡처">📷</button><span class="grow"></span>`
+        + (i > 0 ? `<button data-act="regenSheet" aria-label="재생성" title="재생성">↻</button>` : '')
+        + (msg.swipes.length > 1 ? `<span class="swipe"><button data-act="swipe" data-d="-1" aria-label="이전 답변">‹</button>${msg.sel + 1}/${msg.swipes.length}<button data-act="swipe" data-d="1" aria-label="다른 답변">›</button></span>` : '')
+        + `<button data-act="msgMenu" data-id="${msg.id}" aria-label="메시지 메뉴">⋮</button>`;
     }
+    const meta = isA && !typing ? metaLine(status) : '';
+    if (meta) bodyHTML = bodyHTML.replace(`<div id="st-${msg.id}">`, `${meta}<div id="st-${msg.id}">`);
+    if (msg.bookmark) bodyHTML = `<div class="bm-tag" data-act="bmSheet" data-id="${msg.id}">🔖 ${esc(msg.bookmark.memo || '북마크')}</div>` + bodyHTML;
     const picked = cap && cap.ids.has(msg.id);
-    if (rf && isA) return `<div class="m rf ${S.selMsg === msg.id ? 'sel' : ''} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
-    if (msg.kind === 'narr') return `<div class="m narr ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div></div>`;
-    return `<div class="m ${msg.role} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}">${avatar(who, 'sm')}<div class="body"><div class="name">${esc(who.name)}</div>${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
+    if (tools) tools = `<div class="acts rfa">${tools}</div>`;
+    if (rf && isA) return `<div class="m rf ${S.selMsg === msg.id ? 'sel' : ''} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
+    if (msg.kind === 'narr') return `<div class="m narr ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools}</div></div>`;
+    return `<div class="m ${msg.role} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}">${avatar(who, 'sm')}<div class="body"><div class="name">${esc(who.name)}</div>${bodyHTML}${tools}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
   }).join('') + (!cap && !S.gen && chat.messages.at(-1)?.role === 'user' ? `<div class="retry"><button class="btn sub sm" data-act="send">↻ 답변 생성</button></div>` : '')
     + (!chat.messages.length ? `<div class="empty">첫 메시지가 없는 캐릭터예요. 먼저 말을 걸어보세요.</div>` : '');
   if (scroll) { const sc = $('#chatScroll'); sc.scrollTop = sc.scrollHeight; }
@@ -536,13 +559,18 @@ function renderChips() {
     const q = inp.toLowerCase();
     const list = [...BUILTIN_CMDS, ...(ch?.shortcuts || []), ...shortcuts()].filter(s => s.cmd && s.cmd.toLowerCase().startsWith(q));
     html = list.map(s => `<button class="chip cmd" data-act="pickCmd" data-v="${esc(s.cmd)}"><b>${esc(s.cmd)}</b> <span>${esc(sub(s.text, ch)).slice(0, 40)}</span></button>`).join('');
-  } else if (S.chips?.loading) html = `<span class="chip ghost">${loading('추천 답변 만드는 중')}</span>`;
+  } else if (S.chips?.loading) html = `<span class="chip ghost">${loading(chat?.choiceMode ? '선택지 만드는 중' : '추천 답변 만드는 중')}</span>`;
+  else if (S.chips?.list && chat?.choiceMode && !S.chips.start) {
+    el.innerHTML = `<div class="choices">${S.chips.list.map((t, i) => `<div class="choice"><button class="ch-t" data-act="sendChoice" data-i="${i}">${fmt(sub(t, ch))}</button><button class="ch-e" data-act="useChip" data-i="${i}" aria-label="고쳐서 보내기">✎</button></div>`).join('')}
+      <div class="ch-foot"><button class="lnk" data-act="suggest">↻ 선택지 재생성</button><button class="lnk" data-act="closeChips">닫기</button></div></div>`;
+    el.classList.add('on', 'col'); return;
+  }
   else if (S.chips?.list) html = S.chips.list.map((t, i) => `<button class="chip" data-act="useChip" data-i="${i}">${esc(t)}</button>`).join('') + `<button class="chip ghost" data-act="closeChips" aria-label="닫기">✕</button>`;
   else if (chat && ch && chat.messages.length <= (chat.introN ?? 1) && !S.gen && !inp.trim()) {
     const sc = String(chat.startChoices ?? ch.startChoices ?? '').split('\n').map(s => s.trim()).filter(Boolean);
     if (sc.length) { S.chips = { list: sc, start: true }; html = sc.map((t, i) => `<button class="chip" data-act="useChip" data-i="${i}">${esc(sub(t, ch))}</button>`).join(''); }
   }
-  el.innerHTML = html; el.classList.toggle('on', !!html);
+  el.innerHTML = html; el.classList.toggle('on', !!html); el.classList.remove('col');
 }
 function setSendBtn() {
   const b = $('#sendBtn'); if (!b) return;
@@ -683,15 +711,17 @@ async function sendMessage() {
   chat.messages.push(am); await saveChat(chat);
   await generate(chat, am);
 }
-async function regenerate() {
+async function regenerate(direction) {
   const chat = curChat(); const msg = chat?.messages.at(-1);
   if (!msg || msg.role !== 'assistant' || S.gen) return;
   msg.swipes.push(''); msg.sel = msg.swipes.length - 1;
-  await generate(chat, msg);
+  await generate(chat, msg, direction);
 }
-async function generate(chat, msg) {
+async function generate(chat, msg, direction) {
   const idx = chat.messages.indexOf(msg);
   const prompt = buildPrompt(chat, idx);
+  if (direction?.trim()) prompt.system += `\n\n[이번 답변의 방향 — 반드시 반영]\n${sub(direction.trim(), charById(chat.charId))}`;
+  if (chat.choiceMode) S.chips = null;
   const ctrl = new AbortController();
   S.gen = { msgId: msg.id, ctrl }; S.selMsg = null;
   renderMsgs(true); setSendBtn(); renderChips();
@@ -720,6 +750,7 @@ async function generate(chat, msg) {
     if (S.view === 'chat' && S.params.chatId === chat.id) { renderMsgs(false); setSendBtn(); renderChips(); }
     renderSide();
     maybeAutoSummarize(chat);
+    if (chat.choiceMode && msg.swipes[msg.sel]?.trim() && curChat()?.id === chat.id) suggestReplies();
   }
 }
 // 한 번에 결과만 받는 호출 (추천 답변, 요약, 핸드폰, 마법사)
@@ -1818,7 +1849,74 @@ const A = {
     if (n >= msg.swipes.length) { if (chat.messages.length > 1) return regenerate(); return; }
     msg.sel = n; await saveChat(chat); renderMsgs(false);
   },
-  selMsg: d => { if (S.gen) return; S.selMsg = S.selMsg === d.id ? null : d.id; renderMsgs(false); },
+  selMsg: (d, el, e) => { if (S.gen) return; if (window.getSelection?.()?.toString()) return; A.msgMenu(d); },
+  msgMenu: d => {
+    const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); if (!msg) return;
+    sheet('메시지', `<div class="list menu">
+      <button class="item" data-act="fullEdit" data-id="${d.id}">✏️ 편집</button>
+      <button class="item" data-act="bmSheet" data-id="${d.id}">🔖 ${msg.bookmark ? '북마크 수정' : '북마크'}</button>
+      <button class="item" data-act="textSel" data-id="${d.id}">📋 텍스트 선택 · 복사</button>
+      <button class="item" data-act="branchQ" data-id="${d.id}">🌿 여기서 시간선 분기</button>
+      <button class="item" data-act="capStart" data-id="${d.id}">📸 캡처</button>
+      <button class="item danger" data-act="delMsgQ" data-id="${d.id}">🗑 대화 삭제</button></div>`);
+  },
+  branchQ: d => { closeSheet(); A.branch(d); },
+  delMsgQ: d => { closeSheet(); A.delMsg(d); },
+  fullEdit: d => {
+    closeSheet(); const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); if (!msg) return;
+    const el = document.createElement('div'); el.className = 'fulled'; el.innerHTML = `<div class="bar"><button class="ib" data-act="fullEditClose" aria-label="닫기">✕</button><h2>메시지 편집</h2><button class="btn sm" data-act="fullEditSave" data-id="${d.id}">저장</button></div>
+      <textarea id="fullTa">${escT(msg.swipes[msg.sel])}</textarea><p class="hint" style="margin:6px 14px 12px">*별표*는 행동·나레이션, "큰따옴표"는 대사예요. 등장인물 대사는 '이름 | 대사'로 써요. &lt;status&gt; 부분은 상태창이에요.</p>`;
+    document.body.append(el); history.pushState({ d: S.stack.length, ov: 1 }, ''); setTimeout(() => $('#fullTa')?.focus(), 50);
+  },
+  fullEditClose: () => { history.back(); },
+  fullEditSave: async d => { const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); msg.swipes[msg.sel] = $('#fullTa').value; await saveChat(chat); history.back(); renderMsgs(false); toast('수정했어요'); },
+  bmSheet: d => {
+    closeSheet(); const msg = curChat().messages.find(m => m.id === d.id);
+    sheet('북마크 저장', `<div class="tk-wrap"><label class="muted" for="bm-memo">내 메모 <span>(선택)</span></label><textarea id="bm-memo" rows="4" maxlength="200" placeholder="기억하고 싶은 내용을 남겨보세요.">${escT(msg.bookmark?.memo || '')}</textarea>
+      <div class="muted" style="text-align:right;font-size:12px"><span id="bm-n">${(msg.bookmark?.memo || '').length}</span> / 200</div>
+      <div class="row" style="margin-top:10px">${msg.bookmark ? `<button class="btn ghost" data-act="bmDel" data-id="${d.id}">북마크 해제</button>` : ''}<button class="btn grow" data-act="bmSave" data-id="${d.id}">저장</button></div></div>`);
+  },
+  bmSave: async d => { const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); msg.bookmark = { memo: $('#bm-memo').value.trim(), at: Date.now() }; await saveChat(chat); closeSheet(); renderMsgs(false); toast('북마크했어요'); },
+  bmDel: async d => { const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); delete msg.bookmark; await saveChat(chat); closeSheet(); renderMsgs(false); },
+  textSel: d => {
+    closeSheet(); const chat = curChat(), msg = chat.messages.find(m => m.id === d.id), ch = charById(chat.charId);
+    const t = sub(bodyOf(msg.swipes[msg.sel]), ch);
+    sheet('텍스트 선택', `<div class="tk-wrap"><div class="selbox">${escT(t)}</div><p class="hint">원하는 부분을 길게 눌러 선택해 복사하세요.</p><button class="btn" style="width:100%" data-act="copyMsg" data-id="${d.id}">전체 복사</button></div>`, 'wide');
+  },
+  regenSheet: () => {
+    sheet('재생성', `<div class="tk-wrap"><textarea id="rg-dir" rows="3" placeholder="원하는 방향이 있으면 적어 주세요 (비워도 돼요)"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn grow" data-act="regenGo">재생성</button><button class="btn ghost" data-act="rgStar" aria-label="별표 넣기">✳</button></div></div>`);
+    setTimeout(() => $('#rg-dir')?.focus(), 50);
+  },
+  rgStar: () => { const t = $('#rg-dir'); const a = t.selectionStart, b = t.selectionEnd; t.value = t.value.slice(0, a) + '*' + t.value.slice(a, b) + '*' + t.value.slice(b); t.focus(); t.setSelectionRange(b + (a === b ? 1 : 2), b + (a === b ? 1 : 2)); },
+  regenGo: () => { const v = $('#rg-dir')?.value || ''; closeSheet(); regenerate(v); },
+  inpIns: d => { const t = $('#inp'); if (!t) return; const a = t.selectionStart ?? t.value.length, b = t.selectionEnd ?? a;
+    if (d.v === '*') { t.value = t.value.slice(0, a) + '*' + t.value.slice(a, b) + '*' + t.value.slice(b); t.focus(); const c = a === b ? a + 1 : b + 2; t.setSelectionRange(c, c); }
+    else { if (!t.value.startsWith('/')) t.value = '/' + t.value; t.focus(); t.setSelectionRange(1, 1); }
+    t.dispatchEvent(new Event('input', { bubbles: true })); },
+  profilePick: () => {
+    const chat = curChat(), ch = charById(chat.charId), ps = (ch.userProfiles || []).filter(x => x.name?.trim()), cur = chat.userProfile?.name;
+    sheet('프로필 선택', `<div class="list">${ps.length ? '<div class="sec0" style="padding:0 16px">제작자 제공 프로필</div>' : ''}${ps.map(x => `<button class="item ${cur === x.name ? 'on' : ''}" data-act="pickProfile" data-c="${chat.id}" data-id="${x.id}">${avatar(x, 'sm')}<div class="tx"><div class="t">${esc(x.name)}</div><div class="s">${esc(x.desc || '')}</div></div></button>`).join('')}
+      <div class="sec0" style="padding:8px 16px 0">내 프로필</div><button class="item ${!cur ? 'on' : ''}" data-act="pickProfile" data-c="${chat.id}" data-id="">${avatar(persona() || { name: '나' }, 'sm')}<div class="tx"><div class="t">${esc(persona()?.name || '나')}</div><div class="s">지금 페르소나 그대로</div></div></button>
+      <button class="item" data-act="nav" data-v="persona"><div class="tx"><div class="t">＋ 페르소나 관리</div></div></button></div>`);
+  },
+  toolsSheet: () => {
+    const chat = curChat(), ch = charById(chat.charId);
+    sheet('도구', `<div class="tgrid">
+      <button class="tbtn" data-act="choiceToggle"><span class="tic">☰</span>선택지<span class="tsw ${chat.choiceMode ? 'on' : ''}"></span></button>
+      ${ch.phoneOn === false ? '' : '<button class="tbtn" data-act="openPhone"><span class="tic">📱</span>핸드폰</button>'}
+      <button class="tbtn" data-act="suggestOnce"><span class="tic">💡</span>추천 답변</button>
+      <button class="tbtn" data-act="capStart"><span class="tic">📸</span>캡처</button>
+      <button class="tbtn" data-act="memorySheet"><span class="tic">🧠</span>기억</button>
+      <button class="tbtn" data-act="newChatHere"><span class="tic">✨</span>새 시간선</button>
+      <button class="tbtn" data-act="chatList" data-id="${ch.id}"><span class="tic">🗂</span>시간선 목록</button>
+      <button class="tbtn" data-act="previewPrompt"><span class="tic">🔍</span>프롬프트</button></div>`);
+  },
+  choiceToggle: async () => { const chat = curChat(); chat.choiceMode = !chat.choiceMode; await saveChat(chat); closeSheet(); renderChat($('#main')); toast(chat.choiceMode ? '선택지 모드를 켰어요' : '선택지 모드를 껐어요'); if (chat.choiceMode && chat.messages.at(-1)?.role === 'assistant') suggestReplies(); else { S.chips = null; renderChips(); } },
+  suggestOnce: () => { closeSheet(); suggestReplies(); },
+  chatSettings: () => A.lookSheet(),
+  infoSheet: () => A.memorySheet(),
+  sendChoice: d => { const ch = charById(curChat().charId); const ta = $('#inp'); ta.value = sub(S.chips.list[+d.i], ch); S.chips = null; sendMessage(); },
   editMsg: d => { S.editMsg = d.id; renderMsgs(false); },
   cancelEdit: () => { S.editMsg = null; renderMsgs(false); },
   saveEdit: async d => {
