@@ -507,6 +507,7 @@ function applyLook(el, ch) {
   el.classList.toggle('on-dark', !!dark);
   const box = $('#msgs', el); if (box) box.className = 'msgs theme-' + L.theme;
   el.classList.toggle('cinema', L.theme === 'cinema');
+  if (L.theme === 'cinema') { if (L.dial === DEFAULT_LOOK.dial) el.style.setProperty('--dial', '#FFFFFF'); if (L.narr === DEFAULT_LOOK.narr) el.style.setProperty('--narr', '#D8D8E2'); }
   if (L.theme === 'cinema' && !L.bgImg) { const im = ch?.avatar; el.style.background = im ? `linear-gradient(rgba(10,10,16,.55),rgba(10,10,16,.88) 60%), url("${im}") center top/cover fixed` : '#121218'; el.classList.add('on-dark'); }
 }
 function isDark(hex) { const h = String(hex || '').replace('#', ''); if (h.length < 6) return false; const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); return (r * 299 + g * 587 + b * 114) / 1000 < 110; }
@@ -549,7 +550,8 @@ function renderMsgs(scroll) {
   box.innerHTML = chat.messages.map((msg, i) => {
     const isA = msg.role === 'assistant', who = isA ? ch : userObj();
     const raw = msg.swipes[msg.sel] ?? '';
-    const { body, status } = isA ? splitStatus(raw) : { body: raw, status: null };
+    let { body, status } = isA ? splitStatus(raw) : { body: raw, status: null };
+    if (isA && (msg.kind === 'char' || (!msg.kind && i < (chat.introN || 0) && !/^\s*<img:/.test(body)))) body = quoteDialog(body);
     const typing = S.gen && S.gen.msgId === msg.id;
     const ooc = !isA && /^\s*\(OOC/i.test(body);
     let bodyHTML;
@@ -673,6 +675,13 @@ function introBlockHTML(it, b, bi, ch) {
       <span class="grow"></span><button class="ib" data-act="iblkInsMenu" data-id="${it.id}" data-b="${b.id}" aria-label="이 아래에 블록 넣기">＋</button><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="-1" aria-label="위로" ${bi ? '' : 'disabled'}>↑</button><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="1" aria-label="아래로">↓</button><button class="ib" data-act="iblkDel" data-id="${it.id}" data-b="${b.id}" aria-label="삭제">✕</button></div>
     ${b.type === 'img' ? (g ? `<img class="iblk-img" src="${esc(g.img)}" alt="">` : `<button class="btn ghost sm" data-act="iblkImg" data-id="${it.id}" data-b="${b.id}">이미지 고르기</button>`) : `<textarea class="iblk-ta" rows="${b.type === 'narr' ? 3 : 4}" placeholder="${esc(ph)}">${escT(b.text || '')}</textarea>`}</div>`;
 }
+// 인트로의 캐릭터 대사 블록: 따옴표 없이 쓴 말도 대사로 보이게 (별표 행동은 그대로)
+function quoteDialog(text) {
+  return String(text || '').split('\n').map(line => {
+    if (!line.trim() || /["“”「」『』]/.test(line) || /^\s*</.test(line) || /^[^|\n*"]{1,30}\s\|\s/.test(line)) return line;
+    return line.split(/(\*[^*]*\*)/).map(seg => seg.startsWith('*') || !seg.trim() ? seg : seg.replace(/^(\s*)(.*?)(\s*)$/, '$1"$2"$3')).join('');
+  }).join('\n');
+}
 function blocksToMes(blocks) {
   return (blocks || []).filter(b => b.type === 'char' || b.type === 'narr').map(b => b.type === 'char' && b.who && b.who !== 'main' && b.whoName ? String(b.text || '').split('\n').map(l => l.trim() ? `${b.whoName} | ${l}` : '').join('\n') : b.type === 'narr' ? String(b.text || '').split('\n').map(l => l.trim() ? `*${l.trim().replace(/^\*|\*$/g, '')}*` : '').join('\n') : b.text || '').filter(t => t.trim()).join('\n\n');
 }
@@ -681,7 +690,7 @@ function introMessages(ch, intro) {
   let msgs;
   if (intro?.blocks?.some(b => (b.text || '').trim() || (b.type === 'img' && b.tag))) {
     msgs = intro.blocks.filter(b => (b.text || '').trim() || (b.type === 'img' && b.tag)).map((b, i) => ({
-      id: uid(), role: b.type === 'user' ? 'user' : 'assistant', kind: b.type === 'narr' ? 'narr' : undefined,
+      id: uid(), role: b.type === 'user' ? 'user' : 'assistant', kind: b.type === 'narr' ? 'narr' : b.type === 'char' && (!b.who || b.who === 'main') ? 'char' : undefined,
       swipes: [b.type === 'img' ? `<img:${b.tag}>` : b.type === 'char' && b.who && b.who !== 'main' ? String(b.text).trim().split('\n').map(l => l.trim() ? `${speakerOf(ch, b).name} | ${l}` : l).join('\n') : String(b.text).trim()], sel: 0, t: Date.now() + i }));
   } else msgs = intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim()], sel: 0, t: Date.now() }] : [];
   const lastA = [...msgs].reverse().find(m => m.role === 'assistant'); // 상태창은 인트로의 맨 마지막 말풍선 아래에

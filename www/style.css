@@ -516,8 +516,8 @@ textarea{resize:vertical;min-height:80px}
 .chatbg.cinema .rf-s .av{display:none}
 .chatbg.cinema .rf-sb{max-width:100%;width:100%}
 .chatbg.cinema .rf-name{background:rgba(20,20,28,.85);color:#fff;border-radius:8px 8px 0 0;padding:4px 12px;width:fit-content;font-size:13px}
-.chatbg.cinema .rf-bub{background:rgba(25,25,34,.78);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.08);border-radius:0 12px 12px 12px;color:#fff;width:100%;max-width:100%}
-.chatbg.cinema .rf-n{color:#D8D8E2;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.chatbg.cinema .rf-bub{background:rgba(25,25,34,.78);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.08);border-radius:0 12px 12px 12px;color:var(--dial,#fff);width:100%;max-width:100%}
+.chatbg.cinema .rf-n{color:var(--narr,#D8D8E2);text-shadow:0 1px 3px rgba(0,0,0,.6)}
 .chatbg.cinema .m.user .bub{background:rgba(80,80,170,.55);color:#fff;border:0}
 .cs-row .seg button{white-space:nowrap}
 
