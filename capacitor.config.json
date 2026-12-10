@@ -1,0 +1,7 @@
+{
+  "appId": "com.choya.mintchat",
+  "appName": "민트챗",
+  "webDir": "www",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" }
+}
