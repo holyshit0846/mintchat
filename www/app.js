@@ -1046,6 +1046,7 @@ VIEWS.char = m => {
     ${ch.cast.map(c => `<div class="card cast" data-cid="${c.id}"><div class="row" style="flex-wrap:nowrap"><button class="avbtn" data-act="castAvatar" data-id="${c.id}" aria-label="이미지 선택">${avatar(c)}</button><input type="text" class="c-name grow" value="${esc(c.name)}" placeholder="이름"><button class="ib" data-act="castDel" data-id="${c.id}" aria-label="삭제">✕</button></div>
       <textarea class="c-desc" rows="3" style="margin-top:8px" placeholder="외모, 성격, 말투, ${esc(ch.name || '캐릭터')}와의 관계">${escT(c.desc || '')}</textarea></div>`).join('')}
     <button class="btn sub" style="width:100%;margin-bottom:6px" data-act="castAdd">${I.plus} 등장인물 추가</button>
+    <div class="row" style="margin-bottom:6px"><button class="btn ghost grow" data-act="castCsv">CSV 가져오기</button><button class="btn ghost grow" data-act="castCsvExport" ${ch.cast.length ? '' : 'disabled'}>CSV로 내보내기</button><button class="btn ghost" data-act="castCsvTemplate">양식</button></div>
     <p class="hint" style="margin:0 0 20px">AI가 "이름 | 대사" 형식으로 쓰면 채팅에 그 인물의 프로필이 같이 표시돼요.</p>
 
     <div class="sec0">유저 기본 프로필 <span class="muted">— 새 대화를 열 때 골라서 시작 (최대 5개)</span></div>
@@ -1251,6 +1252,25 @@ function entriesToCSV(entries) {
   // 내용 열은 리핀 양식처럼 항상 큰따옴표로 감쌈
   return '﻿' + rows.map((r, ri) => r.map((v, ci) => ri && ci === 2 ? '"' + String(v ?? '').replace(/"/g, '""') + '"' : csvCell(v)).join(',')).join('\r\n');
 }
+// 등장인물 CSV: 이름, 설명(+ 외모·성격·말투·관계 같은 추가 열은 '열이름: 값'으로 설명에 합침)
+function csvToCast(rows) {
+  if (!rows.length) throw new Error('CSV가 비어 있어요');
+  const norm = s => String(s).trim().toLowerCase().replace(/[\s_\-()]/g, '');
+  const NAME = ['이름', '캐릭터', '캐릭터명', '인물', '등장인물', '인물명', 'name', 'character'].map(norm);
+  const DESC = ['설명', '내용', '소개', '프로필', '설정', 'description', 'desc', 'content', 'profile'].map(norm);
+  const head = rows[0].map(norm);
+  let ni = head.findIndex(h => NAME.includes(h)), body = rows.slice(1), heads = rows[0].map(h => String(h).trim());
+  if (ni < 0) { ni = 0; body = rows; heads = rows[0].map(() => ''); } // 머리글 없음: 1열 이름, 나머지 설명
+  const di = head.findIndex(h => DESC.includes(h));
+  return body.map(r => {
+    const name = String(r[ni] ?? '').trim();
+    const parts = [];
+    if (di >= 0 && String(r[di] ?? '').trim()) parts.push(String(r[di]).trim());
+    r.forEach((v, i) => { v = String(v ?? '').trim(); if (i === ni || i === di || !v) return; parts.push(heads[i] ? `${heads[i]}: ${v}` : v); });
+    return { id: uid(), name, desc: parts.join('\n'), avatar: '' };
+  }).filter(c => c.name);
+}
+function castToCSV(cast) { return '\ufeff' + [['이름', '설명'], ...cast.map(c => [c.name, c.desc || ''])].map(r => r.map(csvCell).join(',')).join('\r\n'); }
 async function loadLoreCSV() {
   const f = await pickFile('.csv,.tsv,.txt,text/csv,text/tab-separated-values'); if (!f) return null;
   const entries = csvToEntries(parseCSV(await readTextAuto(f)));
@@ -1679,6 +1699,19 @@ const A = {
   sfAdd: d => { readCharForm(); const sc = S.params.draft.statusCfg; const pre = [...BG_PRESETS, ...CH_PRESETS].find(([n]) => n === d.v); sc[d.grp].push({ id: uid(), name: d.v || '', icon: pre?.[1] || '', type: pre?.[2] || 'text', init: '' }); renderMain(); },
   sfDel: d => { readCharForm(); const sc = S.params.draft.statusCfg; sc.bg = sc.bg.filter(f => f.id !== d.id); sc.chars = sc.chars.filter(f => f.id !== d.id); renderMain(); },
   sfDesign: (d, el) => { $$('.design').forEach(b => b.classList.toggle('on', b === el)); readCharForm(); $('#stPrev').innerHTML = statusPreview(S.params.draft); },
+  castCsv: async () => {
+    readCharForm(); const d = S.params.draft;
+    try {
+      const f = await pickFile('.csv,.tsv,.txt,text/csv,text/tab-separated-values'); if (!f) return;
+      const list = csvToCast(parseCSV(await readTextAuto(f))); if (!list.length) throw new Error('가져올 인물이 없어요');
+      let add = 0, upd = 0;
+      d.cast = d.cast.filter(c => c.name.trim() || c.desc.trim());
+      for (const c of list) { if (c.name === (d.name || '').trim()) continue; const old = d.cast.find(x => x.name === c.name); if (old) { old.desc = c.desc; upd++; } else { d.cast.push(c); add++; } }
+      renderMain(); toast(`등장인물 ${add}명 추가${upd ? `, ${upd}명 갱신` : ''}. 저장을 눌러야 반영돼요`);
+    } catch (e) { toast('CSV 가져오기 실패: ' + e.message, true); }
+  },
+  castCsvExport: () => { readCharForm(); const d = S.params.draft; download(`${d.name || '캐릭터'}_등장인물.csv`.replace(/[\\/:*?"<>|]/g, '_'), castToCSV(d.cast.filter(c => c.name)), 'text/csv'); },
+  castCsvTemplate: () => download('등장인물_양식.csv', '\ufeff' + [['이름', '설명', '외모', '성격', '말투', '관계'], ['예시 인물', '같은 반 친구. 밝고 수다스럽다', '갈색 단발', '활발함', '반말, 끝에 ~잖아를 자주 붙임', '{{char}}의 소꿉친구']].map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv'),
   castAdd: () => { readCharForm(); S.params.draft.cast.push({ id: uid(), name: '', desc: '', avatar: '' }); renderMain(); },
   castDel: d => { readCharForm(); S.params.draft.cast = S.params.draft.cast.filter(x => x.id !== d.id); renderMain(); },
   castAvatar: async d => { readCharForm(); const f = await pickFile('image/*'); if (!f) return; S.params.draft.cast.find(x => x.id === d.id).avatar = await fileToImage(f); renderMain(); },
