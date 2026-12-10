@@ -1007,9 +1007,11 @@ function csvToEntries(rows) {
   })).filter(e => e.content || e.keys);
 }
 const csvCell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+// 리핀 양식과 같은 형식: 이름,키워드(;로 구분),내용
 function entriesToCSV(entries) {
-  const rows = [['제목', '키워드', '내용', '항상포함', '사용', '순서'], ...entries.map(e => [e.title || '', e.keys, e.content, e.constant ? 'Y' : 'N', e.enabled === false ? 'N' : 'Y', e.order ?? 100])];
-  return '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+  const rows = [['이름', '키워드', '내용'], ...entries.map(e => [e.title || '', String(e.keys || '').split(',').map(k => k.trim()).filter(Boolean).join(';'), e.content])];
+  // 내용 열은 리핀 양식처럼 항상 큰따옴표로 감쌈
+  return '﻿' + rows.map((r, ri) => r.map((v, ci) => ri && ci === 2 ? '"' + String(v ?? '').replace(/"/g, '""') + '"' : csvCell(v)).join(',')).join('\r\n');
 }
 async function loadLoreCSV() {
   const f = await pickFile('.csv,.tsv,.txt,text/csv,text/tab-separated-values'); if (!f) return null;
@@ -1360,8 +1362,8 @@ const A = {
   },
   loreCsvExport: () => { const d = readLoreForm(); download(`${d.name || '로어북'}.csv`.replace(/[\\/:*?"<>|]/g, '_'), entriesToCSV(d.entries), 'text/csv'); },
   loreCsvTemplate: () => download('로어북_양식.csv', entriesToCSV([
-    { title: '마탑', keys: '마탑, 마법탑, 탑주', content: '대륙 최고의 마법 연구 기관. 탑주는 일곱 명의 대마법사 중 한 명이 맡는다.', constant: false, enabled: true, order: 100 },
-    { title: '세계관 기본', keys: '', content: '마나가 존재하는 중세 판타지 세계. 마법사는 귀족 대우를 받는다.', constant: true, enabled: true, order: 10 },
+    { title: '마법 시스템', keys: '마법, 마나, 주문', content: '이 세계의 마법은 마나를 소모하여 사용한다. 마나는 자연에서 흡수하며 회복된다.' },
+    { title: '엘프족', keys: '엘프, 엘프족, 숲의 민족', content: '숲에 거주하는 장수 종족. 자연 마법에 뛰어나며 활 솜씨가 좋다.' },
   ]), 'text/csv'),
   newLore: () => go('lore', { draft: { name: '새 로어북', global: false, entries: [{ id: uid(), keys: '', content: '', enabled: true, constant: false, order: 100 }] } }),
   editLore: d => go('lore', { id: d.id, draft: clone(S.lores.find(b => b.id === d.id)) }),
