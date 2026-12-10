@@ -325,7 +325,7 @@ textarea{resize:vertical;min-height:80px}
 .chipbtn:active{filter:brightness(.95)}
 .imggrid.pick{grid-template-columns:repeat(3,1fr)}.imggrid.pick .imgitem{border:0;background:none;padding:0;cursor:pointer;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 .m.narr{justify-content:center}.m.narr .body{max-width:min(92%,680px);margin:0 auto;align-items:center}
-.m.narr .bub{text-align:center;background:var(--narr-bg,rgba(127,140,150,.12));border-color:transparent;color:var(--ink);border-radius:16px}
+.m.narr .bub{text-align:center;background:var(--narr-bg,rgba(127,140,150,.12));border-color:transparent;color:var(--narr,var(--ink));border-radius:16px}
 
 /* 작성 토큰 */
 .tokbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;border:0;border-bottom:1px solid var(--line);background:var(--card);padding:8px 16px;font-size:13px;color:var(--ink);text-align:left;cursor:pointer;flex:none}
@@ -655,3 +655,15 @@ textarea{resize:vertical;min-height:80px}
 .mq-h{font-weight:700;font-size:13px;color:var(--muted);margin:10px 2px 6px}
 .mq-list{display:flex;flex-direction:column;gap:4px;max-height:42dvh;overflow:auto;margin-top:6px}
 .mq{border:1px solid var(--line);background:var(--field);border-radius:10px;padding:9px 12px;text-align:left;color:var(--ink);cursor:pointer;display:flex;flex-direction:column;gap:1px}.mq b{font-size:13.5px;word-break:break-all;font-weight:600}.mq small{color:var(--muted);font-size:11.5px}.mq.on{border-color:var(--mint-d);background:var(--mint-xl)}
+
+/* 인트로 편집 미리보기에도 채팅 색상 적용 */
+.ie-view.chatbg{border-radius:14px;padding:10px 8px;font-family:var(--chat-ff,inherit);letter-spacing:var(--chat-ls,0)}
+.ie-view.chatbg .ie-narr,.ie-view.chatbg .ie-novel,.ie-view.chatbg .ie-script{color:var(--narr,var(--ink));font-size:var(--chat-fs,15px);line-height:var(--chat-lh,1.75)}
+.ie-view.chatbg .ie-novel .q,.ie-view.chatbg .ie-script .q{color:var(--dial,inherit)}
+.ie-view.chatbg .ie-script b{color:var(--dial,var(--ink))}
+.ie-view.chatbg .ie-name{color:var(--txt,var(--ink))}
+.ie-view.chatbg .ie-bub{background:var(--c-bub,var(--card));color:var(--dial,var(--txt,var(--ink)));font-size:var(--chat-fs,15px);line-height:var(--chat-lh,1.7)}
+.ie-view.chatbg .ie-msg.me .ie-bub{background:var(--u-bub,var(--mint-l));color:var(--u-dial,var(--txt,var(--ink)))}
+.ie-view.chatbg .ie-bub em,.ie-view.chatbg .ie-narr em{color:var(--act,var(--narr,inherit))}
+.ie-view.chatbg .ie-msg.me .ie-bub em{color:var(--u-act,var(--act,inherit))}
+.ie-view.chatbg.on-dark .ie-empty{color:#C9D8DC}

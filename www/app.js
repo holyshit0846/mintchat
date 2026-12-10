@@ -488,7 +488,7 @@ function renderMain() {
     return;
   }
   (VIEWS[S.view] || (() => navBack()))(m);
-  if (S.view === 'char') growIntroTA(m);
+  if (S.view === 'char') { growIntroTA(m); const v = $('.ie-view', m); if (v && S.params.draft) { const live = S.params.id && charById(S.params.id); applyLook(v, { ...S.params.draft, look: live ? live.look : S.params.draft.look }); } }
 }
 
 // ================= 채팅 화면 =================
@@ -645,7 +645,7 @@ function introEditorHTML(ch) {
   return `<div class="ie">
     <div class="ie-tabs">${ch.intros.map((x, i) => `<button class="ie-chip ${x === it ? 'on' : ''}" data-act="${x === it ? 'ieRename' : 'ieSel'}" data-i="${i}">${esc(x.title || `인트로 ${i + 1}`)}${x === it ? ' ✎' : ''}</button>`).join('')}<button class="ie-chip add" data-act="addIntro" aria-label="인트로 추가">＋</button><span class="grow"></span><button class="ib" data-act="ieGear" aria-label="인트로 설정">⚙</button></div>
     <details class="ie-sec"${ch.scenario ? '' : ''}><summary>공통 상황 / 시나리오 <span class="muted">${ch.scenario?.trim() ? '작성함' : '비어 있음'}</span></summary>${fieldHTML(ch)(CHAR_FIELDS.find(f => f[0] === 'scenario'))}</details>
-    <div class="ie-view">${it.blocks.filter(b => (b.text || '').trim() || b.type === 'img').map(b => ieBlockHTML(ch, b, mode)).join('') || '<div class="ie-empty">아래 입력창에서 캐릭터 대사, 나레이션, 유저 대사를 한 줄씩 보내 첫 장면을 만들어 보세요.</div>'}</div>
+    <div class="ie-view chatbg">${it.blocks.filter(b => (b.text || '').trim() || b.type === 'img').map(b => ieBlockHTML(ch, b, mode)).join('') || '<div class="ie-empty">아래 입력창에서 캐릭터 대사, 나레이션, 유저 대사를 한 줄씩 보내 첫 장면을 만들어 보세요.</div>'}</div>
     <details class="ie-sec" ${S.params.ieOpen === 'st' ? 'open' : ''} data-sec="st"><summary>상태창 <span class="muted">${ch.statusOn ? (cfg.showInIntro ? '인트로에 표시' : '인트로에 표시 안 함') : '사용 안 함'}</span></summary>
       ${ch.statusOn ? `${fields.length ? `<p class="hint" style="margin:0 0 8px">이 인트로로 시작할 때의 처음 값이에요. 비워 두면 상태창 탭의 처음 값을 쓰고, 그래도 빈 칸은 대화를 열 때 AI가 채워요.</p>
         ${fields.map(([g, f]) => `<div class="ie-st"><span>${esc(f.icon || '')} ${esc(f.name)}</span><input type="text" class="is-init" data-k="${g}:${esc(f.name)}" value="${esc(it.statusInit?.[`${g}:${f.name}`] || '')}" placeholder="${esc(f.init || (f.type === 'gauge' ? '예: 30%' : ''))}"></div>`).join('')}
