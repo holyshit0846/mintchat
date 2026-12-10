@@ -520,3 +520,30 @@ textarea{resize:vertical;min-height:80px}
 .chatbg.cinema .rf-n{color:#D8D8E2;text-shadow:0 1px 3px rgba(0,0,0,.6)}
 .chatbg.cinema .m.user .bub{background:rgba(80,80,170,.55);color:#fff;border:0}
 .cs-row .seg button{white-space:nowrap}
+
+/* ⓘ 정보 시트 */
+.inf{position:relative}
+.inf .fab{position:absolute;right:18px;bottom:84px;width:52px;height:52px;border-radius:50%;border:0;background:var(--mint-d);color:#fff;font-size:24px;box-shadow:0 4px 14px rgba(0,0,0,.25);cursor:pointer;z-index:2}
+.inf .cs-tabs button{font-size:10.5px}
+.inf-empty{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:90px 20px 40px;color:var(--muted)}
+.inf-empty .ie-ic{font-size:44px;margin-bottom:6px}.inf-empty b{color:var(--ink);font-size:16px}.inf-empty span{font-size:13px}.inf-empty .btn{margin-top:12px}
+.inf-sec{font-weight:700;font-size:13px;color:var(--muted);margin:6px 2px 0}
+.inf-item{display:flex;align-items:center;gap:10px;background:var(--mint-xl);border:0;border-radius:12px;padding:10px 12px;color:var(--ink);text-align:left;width:100%;cursor:pointer;flex:none}
+.inf-item small,.inf-ev small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.5}
+.inf-go{border:0;background:none;color:inherit;text-align:left;cursor:pointer;padding:0}
+.inf-av{width:36px;height:36px;border-radius:50%;background:var(--field);display:grid;place-items:center;font-weight:700;flex:none;color:var(--mint-d)}
+.inf-seg{align-self:flex-start;flex:none}
+.inf-txt{font-size:13.5px;line-height:1.65;white-space:pre-wrap;color:var(--ink);max-height:240px;overflow:auto}
+.inf-tl{display:flex;flex-direction:column;border-left:2px solid var(--line);margin-left:8px;padding-left:2px;flex:none}
+.inf-ev{display:flex;gap:10px;align-items:flex-start;padding:8px 4px 8px 12px;position:relative}
+.inf-ev i{position:absolute;left:-8px;top:13px;width:12px;height:12px;border-radius:50%;background:var(--mint-d);border:2px solid var(--card)}
+.inf-at{font-size:11px;display:block;margin-top:3px}
+.inf-item.hook .hk{width:22px;height:22px;border-radius:50%;border:2px solid var(--mint-d);background:none;color:#fff;flex:none;cursor:pointer;font-size:12px;padding:0}
+.inf-item.hook.done{opacity:.6}.inf-item.hook.done .hk{background:var(--mint-d)}.inf-item.hook.done .grow{text-decoration:line-through}
+.inf-media{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;flex:none}
+.inf-media button{border:0;padding:0;aspect-ratio:1;border-radius:8px;overflow:hidden;cursor:pointer;background:var(--field)}.inf-media img{width:100%;height:100%;object-fit:cover}
+.cs-scroll textarea{width:100%}
+.m.flash{animation:mflash 1.6s ease}
+@keyframes mflash{0%,40%{background:var(--sel,rgba(108,108,245,.18))}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.m.flash{animation:none;outline:2px solid var(--mint-d)}}
+.inf-seg button,.seg.sm button{white-space:nowrap}

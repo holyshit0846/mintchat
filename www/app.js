@@ -553,9 +553,9 @@ function renderMsgs(scroll) {
     if (msg.bookmark) bodyHTML = `<div class="bm-tag" data-act="bmSheet" data-id="${msg.id}">🔖 ${esc(msg.bookmark.memo || '북마크')}</div>` + bodyHTML;
     const picked = cap && cap.ids.has(msg.id);
     if (tools) tools = `<div class="acts rfa">${tools}</div>`;
-    if (rf && isA) return `<div class="m rf ${S.selMsg === msg.id ? 'sel' : ''} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
+    if (rf && isA) return `<div id="m-${msg.id}" class="m rf ${S.selMsg === msg.id ? 'sel' : ''} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
     if (msg.kind === 'narr') return `<div class="m narr ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools}</div></div>`;
-    return `<div class="m ${msg.role} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}">${avatar(who, 'sm')}<div class="body"><div class="name">${esc(who.name)}</div>${bodyHTML}${tools}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
+    return `<div id="m-${msg.id}" class="m ${msg.role} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}">${avatar(who, 'sm')}<div class="body"><div class="name">${esc(who.name)}</div>${bodyHTML}${tools}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
   }).join('') + (!cap && !S.gen && chat.messages.at(-1)?.role === 'user' ? `<div class="retry"><button class="btn sub sm" data-act="send">↻ 답변 생성</button></div>` : '')
     + (!chat.messages.length ? `<div class="empty">첫 메시지가 없는 캐릭터예요. 먼저 말을 걸어보세요.</div>` : '');
   if (scroll) { const sc = $('#chatScroll'); sc.scrollTop = sc.scrollHeight; }
@@ -838,6 +838,9 @@ function buildPrompt(chat, uptoIdx, task = false) {
     sec('등장인물 ({{char}} 외에 필요할 때 등장시켜 직접 연기한다)', (ch.cast || []).map(c => `- ${c.name}: ${c.desc || ''}`).join('\n') + ((ch.cast || []).length ? '\n여러 인물이 말하는 장면에서는 대사 줄 앞에 "이름 | "를 붙여 누가 말하는지 표시한다.' : '')),
     sec('세계관 세부 설정 (로어북)', lore.map(e => e.content.trim()).join('\n\n')),
     sec('지금까지의 줄거리 요약', mem.summary),
+    sec('현재 세계 상황 (이야기 진행으로 바뀐 것)', mem.world),
+    sec('이야기 속 주요 개체', (mem.entities || []).slice(-({ 낮음: 15, 보통: 40, 높음: 100 }[S.settings.memInject] || 40)).map(e => `- ${e.name}(${e.kind}): ${e.desc}`).join('\n')),
+    sec('아직 풀리지 않은 떡밥 (억지로 말고, 흐름이 맞을 때 자연스럽게 회수하거나 키운다)', (mem.hooks || []).filter(h => !h.done).map(h => `- ${h.text}`).join('\n')),
     sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     sec('예시 대화 (문체 참고용, 그대로 반복하지 말 것)', ch.examples),
     sec('진행 지침', [st.globalPrompt, ch.extra, task ? '' : respRules(r)].filter(s => s && s.trim()).join('\n')),
@@ -1001,16 +1004,86 @@ async function summarize(chat, manual) {
   try {
     const chunk = chat.messages.slice(from, end).map(m => `${m.role === 'user' ? userName() : ch.name}: ${sub(m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch)}`).join('\n\n');
     const system = '너는 롤플레이 대화의 기록 담당자다. 이야기를 이어 쓰지 말고, 지시받은 JSON만 출력한다.';
-    const user = `[기존 줄거리 요약]\n${mem.summary || '(없음)'}\n\n[새로 추가된 대화]\n${chunk}\n\n위 내용을 반영해 다음 JSON 하나만 출력해:\n{"summary":"기존 요약과 새 대화를 합친 전체 줄거리 요약 (한국어, 중요한 관계 변화·약속·비밀·감정 위주, 15문장 이내)","events":[{"title":"새 대화에서 일어난 중요한 사건 (짧은 제목)","detail":"한두 문장 설명"}]}\nevents에는 새 대화에서 처음 일어난 사건만 0~5개 넣어.`;
+    const user = `[기존 줄거리 요약]\n${mem.summary || '(없음)'}\n\n[새로 추가된 대화]\n${chunk}\n\n위 내용을 반영해 다음 JSON 하나만 출력해:\n{"summary":"기존 요약과 새 대화를 합친 전체 줄거리 요약 (한국어, 중요한 관계 변화·약속·비밀·감정 위주, 15문장 이내)","events":[{"title":"새 대화에서 일어난 중요한 사건 (짧은 제목)","detail":"한두 문장 설명"}],"entities":[{"name":"새로 등장했거나 정보가 바뀐 인물·장소·물건·단체 이름","kind":"인물|장소|물건|단체|기타","desc":"이 이야기에서 알려진 내용 한두 문장"}],"hooks":["새 대화에서 생긴, 아직 풀리지 않은 떡밥·복선·약속 (한 문장)"],"resolved":[이번 대화에서 풀린 기존 떡밥 번호]}\nevents에는 새 대화에서 처음 일어난 사건만 0~5개, entities는 0~6개, hooks는 0~3개 넣어. {{char}}와 {{user}} 본인은 entities에 넣지 마.\n[기존 개체]\n${(mem.entities || []).map(e => `${e.name}(${e.kind}): ${e.desc}`).join('\n') || '(없음)'}\n[아직 안 풀린 떡밥]\n${(mem.hooks || []).filter(h => !h.done).map((h, i) => `${i + 1}. ${h.text}`).join('\n') || '(없음)'}`;
     const j = parseJSONLoose(await complete(system, [{ role: 'user', content: user }], 2000));
     if (j.summary) mem.summary = String(j.summary).trim();
     for (const e of (j.events || [])) if (e?.title) mem.events.push({ id: uid(), title: String(e.title), detail: String(e.detail || ''), at: end, t: Date.now() });
+    mergeMem(mem, j, end);
     mem.upto = end; await saveChat(chat);
     if (manual) toast('기억에 저장했어요');
+    if ($('.sheet .inf')) openInfo();
     if ($('.sheet.memory')) A.memorySheet();
   } catch (e) { if (manual) toast('요약 실패: ' + e.message, true); }
   finally { delete S.busy['sum' + chat.id]; }
 }
+
+function mergeMem(mem, j, at) {
+  mem.entities ||= []; mem.hooks ||= [];
+  const open = mem.hooks.filter(h => !h.done);
+  for (const n of (Array.isArray(j.resolved) ? j.resolved : [])) { const h = open[(+n) - 1]; if (h) { h.done = true; h.doneAt = at; } }
+  for (const e of (Array.isArray(j.entities) ? j.entities : [])) {
+    if (!e?.name) continue; const name = String(e.name).trim(); const ex = mem.entities.find(x => x.name === name);
+    if (ex) { if (e.desc) ex.desc = String(e.desc); if (e.kind) ex.kind = String(e.kind); ex.t = Date.now(); }
+    else mem.entities.push({ id: uid(), name, kind: String(e.kind || '기타'), desc: String(e.desc || ''), at, t: Date.now() });
+  }
+  for (const h of (Array.isArray(j.hooks) ? j.hooks : [])) { const t = String(h?.text || h || '').trim(); if (t && !mem.hooks.some(x => x.text === t)) mem.hooks.push({ id: uid(), text: t, done: false, at, t: Date.now() }); }
+}
+
+// ================= ⓘ 정보 시트 (월드 · 개체 · 사건 · 떡밥 · 요약 · 미디어) =================
+const INF_TABS = [['world', '월드', '🌐'], ['ent', '개체', '👥'], ['ev', '사건', '🕒'], ['hook', '떡밥', '🔖'], ['sum', '요약', '📄'], ['media', '미디어', '🖼']];
+const memOf = chat => { const m = chat.memory || (chat.memory = { summary: '', events: [], upto: 0 }); m.entities ||= []; m.hooks ||= []; m.events ||= []; return m; };
+const infEmpty = (ic, t, act) => `<div class="inf-empty"><div class="ie-ic">${ic}</div><b>${t}</b><span>채팅을 진행하면 자동으로 채워져요</span>${act ? `<button class="btn sm sub" data-act="infAnalyze">지금 대화 분석하기</button>` : ''}</div>`;
+function mediaOf(chat, ch) {
+  const out = [], imgs = ch.images || [];
+  chat.messages.forEach((m, i) => {
+    const t = m.swipes?.[m.sel] || '';
+    for (const mm of t.matchAll(/<img:([^>]+)>/g)) { const g = imgs.find(x => x.tag.trim() === mm[1].trim()); if (g) out.push({ src: g.img, tag: g.tag, mid: m.id, i }); }
+    if (m.img) out.push({ src: m.img, tag: '', mid: m.id, i });
+  });
+  return out;
+}
+function infBody() {
+  const chat = curChat(), ch = charById(chat.charId), mem = memOf(chat), tab = S.inf.tab;
+  if (tab === 'world') { const w = worldById(ch.worldId);
+    return `${w ? `<div class="cs-card"><div class="cs-sec">🌍 ${esc(w.name)}</div><div class="inf-txt">${esc(w.desc || '').slice(0, 1200)}</div></div>` : ''}
+      ${ch.world?.trim() ? `<div class="cs-card"><div class="cs-sec">${esc(ch.name)}의 세계관</div><div class="inf-txt">${esc(sub(ch.world, ch)).slice(0, 1200)}</div></div>` : ''}
+      <div class="cs-card"><div class="cs-sec">이 시간선의 세계 상황</div><p class="hint" style="margin:0">이야기가 진행되며 바뀐 세계의 상태를 적어 두면 AI가 계속 반영해요. (예: 왕국에 전쟁이 시작됐다)</p>
+      <textarea id="inf-world" rows="6" maxlength="3000" placeholder="아직 기록이 없어요">${escT(mem.world || '')}</textarea>
+      <div class="row"><span class="grow"></span><button class="btn sm" data-act="infWorldSave">✓ 저장</button></div></div>
+      ${!w && !ch.world?.trim() && !mem.world ? '<p class="hint" style="text-align:center">캐릭터에 연결된 세계관이 없어요.</p>' : ''}`; }
+  if (tab === 'ent') { if (!mem.entities.length) return infEmpty('🐹', '아직 등장 개체가 없어요', 1);
+    const kinds = [...new Set(mem.entities.map(e => e.kind || '기타'))];
+    return kinds.map(k => `<div class="inf-sec">${esc(k)} <span class="muted">${mem.entities.filter(e => (e.kind || '기타') === k).length}</span></div>${mem.entities.filter(e => (e.kind || '기타') === k).map(e => `<button class="inf-item" data-act="infEnt" data-id="${e.id}"><span class="inf-av">${esc([...e.name][0] || '?')}</span><span class="grow"><b>${esc(e.name)}</b><small>${esc(e.desc)}</small></span></button>`).join('')}`).join(''); }
+  if (tab === 'ev') { const bms = chat.messages.filter(m => m.bookmark);
+    const seg = `<div class="seg sm inf-seg"><button class="${S.inf.ev !== 'bm' ? 'on' : ''}" data-act="infEvSeg" data-v="">사건 ${mem.events.length}</button><button class="${S.inf.ev === 'bm' ? 'on' : ''}" data-act="infEvSeg" data-v="bm">북마크 ${bms.length}</button></div>`;
+    if (S.inf.ev === 'bm') return seg + (bms.length ? bms.map(m => `<div class="inf-item"><button class="grow inf-go" data-act="infGo" data-id="${m.id}"><b>🔖 ${esc(m.bookmark.memo || '메모 없음')}</b><small>${esc(bodyOf(m.swipes[m.sel]).replace(/[*"]/g, '').slice(0, 80))}</small></button><button class="ib" data-act="bmDel" data-id="${m.id}" aria-label="북마크 삭제">✕</button></div>`).join('') : '<div class="inf-empty"><div class="ie-ic">🔖</div><b>북마크가 없어요</b><span>답변의 ⋮ 메뉴에서 북마크할 수 있어요</span></div>');
+    return seg + (mem.events.length ? `<div class="inf-tl">${[...mem.events].reverse().map(e => `<div class="inf-ev"><i></i><div class="grow"><b>${esc(e.title)}</b>${e.detail ? `<small>${esc(e.detail)}</small>` : ''}<span class="muted inf-at">${e.at ? `${e.at}번째 메시지 무렵` : ''}</span></div><button class="ib" data-act="infEvDel" data-id="${e.id}" aria-label="사건 삭제">✕</button></div>`).join('')}</div>` : infEmpty('🕒', '아직 기록된 사건이 없어요', 1)); }
+  if (tab === 'hook') { if (!mem.hooks.length) return infEmpty('🎣', '아직 떡밥이 없어요', 1);
+    const open = mem.hooks.filter(h => !h.done), done = mem.hooks.filter(h => h.done);
+    const row = h => `<div class="inf-item hook ${h.done ? 'done' : ''}"><button class="hk" data-act="infHook" data-id="${h.id}" aria-label="${h.done ? '다시 열기' : '풀림으로 표시'}">${h.done ? '✓' : ''}</button><span class="grow">${esc(h.text)}</span><button class="ib" data-act="infHookDel" data-id="${h.id}" aria-label="떡밥 삭제">✕</button></div>`;
+    return `<div class="inf-sec">안 풀린 떡밥 <span class="muted">${open.length}</span></div>${open.map(row).join('') || '<p class="hint">모두 풀렸어요.</p>'}${done.length ? `<div class="inf-sec">풀린 떡밥 <span class="muted">${done.length}</span></div>${done.map(row).join('')}` : ''}<p class="hint">안 풀린 떡밥은 AI에게 전달돼 이야기 속에서 자연스럽게 회수하도록 해요.</p>`; }
+  if (tab === 'sum') { const left = chat.messages.length - (mem.upto || 0);
+    return `<div class="cs-card"><div class="cs-sec">줄거리 요약</div><p class="hint" style="margin:0">요약된 메시지 ${mem.upto || 0}개 · 아직 요약 안 된 메시지 ${left}개${S.settings.autoMemory ? '' : ' · 자동 요약 꺼짐'}</p>
+      <textarea id="memSum" rows="12" placeholder="아직 요약이 없어요">${escT(mem.summary)}</textarea>
+      <div class="row"><button class="btn sub grow" data-act="sumNow">${S.busy['sum' + chat.id] ? '요약하는 중…' : '지금 요약하기'}</button><button class="btn grow" data-act="infSumSave">✓ 저장</button></div></div>`; }
+  const md = mediaOf(chat, ch);
+  return md.length ? `<div class="inf-media">${md.map(x => `<button data-act="infGo" data-id="${x.mid}"><img src="${esc(x.src)}" alt="${esc(x.tag || '장면')}" loading="lazy"></button>`).join('')}</div>` : `<div class="inf-empty"><div class="ie-ic">🖼</div><b>아직 장면이 없어요</b><span>상황별 이미지가 답변에 나오면 여기 모여요</span></div>`;
+}
+function entEdit(e) {
+  sheet(e ? '개체 수정' : '개체 추가', `<div class="pad"><div class="field"><label for="ent-n">이름</label><input id="ent-n" value="${esc(e?.name || '')}" placeholder="예: 세나 이즈미"></div>
+    <div class="field"><label for="ent-k">종류</label><input id="ent-k" value="${esc(e?.kind || '인물')}" list="ent-kinds"><datalist id="ent-kinds"><option>인물</option><option>장소</option><option>물건</option><option>단체</option><option>기타</option></datalist></div>
+    <div class="field"><label for="ent-d">설명</label><textarea id="ent-d" rows="4" placeholder="이 이야기에서 알려진 내용">${escT(e?.desc || '')}</textarea></div>
+    <div class="row">${e ? `<button class="btn ghost" data-act="infEntDel" data-id="${e.id}">삭제</button>` : ''}<span class="grow"></span><button class="btn ghost" data-act="infBack">취소</button><button class="btn" data-act="infEntSave" data-id="${e?.id || ''}">저장</button></div></div>`);
+}
+function openInfo() {
+  const tab = S.inf.tab, fab = { ent: 'infEntAdd', ev: S.inf.ev === 'bm' ? '' : 'infEvAdd', hook: 'infHookAdd' }[tab];
+  const html = `<div class="cs inf"><div class="cs-scroll" id="infScroll">${infBody()}</div>${fab ? `<button class="fab" data-act="${fab}" aria-label="추가">＋</button>` : ''}
+    <div class="cs-tabs"><button class="cs-x" data-act="closeSheet" aria-label="닫기">✕</button>${INF_TABS.map(([k, n, i]) => `<button class="${tab === k ? 'on' : ''}" data-act="infTab" data-v="${k}"><span>${i}</span>${n}</button>`).join('')}</div></div>`;
+  const open = $('.sheet .inf');
+  if (open) { const y = $('#infScroll').scrollTop; open.outerHTML = html; if (S.inf.keepY) $('#infScroll').scrollTop = y; S.inf.keepY = false; }
+  else sheet('', html, 'wide cs-sheet');
+}
+const infRe = () => { S.inf.keepY = true; openInfo(); };
 
 // ================= 대화 캡처 이미지 =================
 const CAP_BGS = ['#FFFFFF', '#14191E', '#F3FAFB', '#EEF7FD', '#FBF6EC', '#FDF3F7', '#F1EEFB', '#FFF4EC'];
@@ -1992,7 +2065,7 @@ const A = {
       <div class="row" style="margin-top:10px">${msg.bookmark ? `<button class="btn ghost" data-act="bmDel" data-id="${d.id}">북마크 해제</button>` : ''}<button class="btn grow" data-act="bmSave" data-id="${d.id}">저장</button></div></div>`);
   },
   bmSave: async d => { const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); msg.bookmark = { memo: $('#bm-memo').value.trim(), at: Date.now() }; await saveChat(chat); closeSheet(); renderMsgs(false); toast('북마크했어요'); },
-  bmDel: async d => { const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); delete msg.bookmark; await saveChat(chat); closeSheet(); renderMsgs(false); },
+  bmDel: async d => { const chat = curChat(), msg = chat.messages.find(m => m.id === d.id); delete msg.bookmark; await saveChat(chat); renderMsgs(false); if ($('.sheet .inf')) infRe(); else closeSheet(); },
   textSel: d => {
     closeSheet(); const chat = curChat(), msg = chat.messages.find(m => m.id === d.id), ch = charById(chat.charId);
     const t = sub(bodyOf(msg.swipes[msg.sel]), ch);
@@ -2055,7 +2128,25 @@ const A = {
   csPersona: async d => { const chat = curChat(); chat.userProfile = null; await saveChat(chat); S.settings.activePersona = d.id; await saveSettings(); S.ctxUser = null; renderChat($('#main')); S.cs.keepY = true; openCS(); },
   csNoteSave: async () => { const chat = curChat(); chat.userNote = $('#cs-note').value; await saveChat(chat); toast('유저 노트를 저장했어요'); },
   csNoteImport: () => { const ns = notes(); if (!ns.length) return toast('가져올 공용 노트가 없어요', true); const t = $('#cs-note'); t.value = (t.value ? t.value + '\n' : '') + ns.map(n => n.content).join('\n'); $('#cs-note-n').textContent = t.value.length; },
-  infoSheet: () => A.memorySheet(),
+  infoSheet: () => { S.inf = { tab: 'world' }; openInfo(); },
+  infBack: () => { closeSheet(); openInfo(); },
+  infTab: d => { S.inf.tab = d.v; openInfo(); },
+  infEvSeg: d => { S.inf.ev = d.v; openInfo(); },
+  infAnalyze: async () => { const chat = curChat(); if (!chat.messages.length) return toast('분석할 대화가 없어요', true); memOf(chat).upto = Math.min(memOf(chat).upto || 0, chat.messages.length - 1); await summarize(chat, true); openInfo(); },
+  infWorldSave: async () => { const chat = curChat(); memOf(chat).world = $('#inf-world').value; await saveChat(chat); toast('세계 상황을 저장했어요'); },
+  infSumSave: async () => { const chat = curChat(); memOf(chat).summary = $('#memSum').value; await saveChat(chat); toast('요약을 저장했어요'); },
+  infEnt: d => { const mem = memOf(curChat()), e = mem.entities.find(x => x.id === d.id); entEdit(e); },
+  infEntAdd: () => entEdit(null),
+  infEntSave: async d => { const chat = curChat(), mem = memOf(chat), name = $('#ent-n').value.trim(); if (!name) return toast('이름을 적어 주세요', true);
+    let e = mem.entities.find(x => x.id === d.id); if (!e) { e = { id: uid(), at: chat.messages.length }; mem.entities.push(e); }
+    Object.assign(e, { name, kind: $('#ent-k').value.trim() || '기타', desc: $('#ent-d').value.trim(), t: Date.now() }); await saveChat(chat); S.inf.tab = 'ent'; closeSheet(); openInfo(); },
+  infEntDel: async d => { const chat = curChat(), mem = memOf(chat); mem.entities = mem.entities.filter(x => x.id !== d.id); await saveChat(chat); closeSheet(); openInfo(); },
+  infEvAdd: async () => { const t = prompt('사건 제목 (예: 첫 키스)'); if (!t?.trim()) return; const chat = curChat(); memOf(chat).events.push({ id: uid(), title: t.trim(), detail: '', at: chat.messages.length, t: Date.now() }); await saveChat(chat); infRe(); },
+  infEvDel: async d => { const chat = curChat(), mem = memOf(chat); mem.events = mem.events.filter(e => e.id !== d.id); await saveChat(chat); infRe(); },
+  infHookAdd: async () => { const t = prompt('떡밥 (예: 레오가 숨기고 있는 악보의 정체)'); if (!t?.trim()) return; const chat = curChat(); memOf(chat).hooks.push({ id: uid(), text: t.trim(), done: false, at: chat.messages.length, t: Date.now() }); await saveChat(chat); infRe(); },
+  infHook: async d => { const chat = curChat(), h = memOf(chat).hooks.find(x => x.id === d.id); if (h) { h.done = !h.done; await saveChat(chat); } infRe(); },
+  infHookDel: async d => { const chat = curChat(), mem = memOf(chat); mem.hooks = mem.hooks.filter(x => x.id !== d.id); await saveChat(chat); infRe(); },
+  infGo: d => { closeSheet(); const el = document.getElementById('m-' + d.id); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } else toast('메시지를 찾지 못했어요', true); },
   sendChoice: d => { const ch = charById(curChat().charId); const ta = $('#inp'); ta.value = sub(S.chips.list[+d.i], ch); S.chips = null; sendMessage(); },
   editMsg: d => { S.editMsg = d.id; renderMsgs(false); },
   cancelEdit: () => { S.editMsg = null; renderMsgs(false); },
@@ -2135,17 +2226,8 @@ const A = {
     await saveChat(chat); closeSheet(); toast('다음 답변부터 적용돼요');
   },
   // --- 기억 ---
-  memorySheet: () => {
-    const chat = curChat(); const mem = chat.memory || (chat.memory = { summary: '', events: [], upto: 0 });
-    const left = chat.messages.length - (mem.upto || 0);
-    sheet('기억 · 사건 기록', `<div class="pad">
-      <p class="muted">요약된 메시지 ${mem.upto || 0}개 · 아직 요약 안 된 메시지 ${left}개. 오래된 대화는 자동으로 요약돼요${S.settings.autoMemory ? '' : ' (지금은 꺼져 있음)'}.</p>
-      <div class="field"><label for="memSum">줄거리 요약</label><textarea id="memSum" rows="6" placeholder="아직 요약이 없어요">${escT(mem.summary)}</textarea></div>
-      <div class="field"><label>사건 기록 (${mem.events.length})</label>
-        ${mem.events.length ? `<div class="events">${[...mem.events].reverse().map(e => `<div class="event"><div class="grow"><b>${esc(e.title)}</b><div class="muted">${esc(e.detail)}</div></div><button class="ib" data-act="delEvent" data-id="${e.id}" aria-label="사건 삭제">✕</button></div>`).join('')}</div>` : '<span class="hint">요약할 때 중요한 사건이 자동으로 기록돼요.</span>'}
-        <div class="row" style="margin-top:8px;flex-wrap:nowrap"><input type="text" id="evTitle" placeholder="사건 직접 추가 (예: 첫 키스)"><button class="btn sm sub" data-act="addEvent">추가</button></div></div>
-      <div class="row"><button class="btn sub grow" data-act="sumNow">지금 요약하기</button><button class="btn grow" data-act="memSave">저장</button></div></div>`, 'wide memory');
-  },
+  memorySheet: () => { S.inf = { tab: 'sum' }; openInfo(); },
+
   sumNow: async () => { const chat = curChat(); const v = $('#memSum')?.value; if (v != null) chat.memory.summary = v; await summarize(chat, true); },
   memSave: async () => { const chat = curChat(); chat.memory.summary = $('#memSum').value; await saveChat(chat); closeSheet(); toast('기억을 저장했어요'); },
   delEvent: async d => { const chat = curChat(); chat.memory.summary = $('#memSum').value; chat.memory.events = chat.memory.events.filter(e => e.id !== d.id); await saveChat(chat); A.memorySheet(); },
