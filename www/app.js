@@ -98,7 +98,7 @@ const isFinePointer = matchMedia('(pointer:fine)').matches;
 const notes = () => S.settings.notes || DEFAULT_NOTES;
 const shortcuts = () => S.settings.shortcuts || DEFAULT_SHORTCUTS;
 const lookOf = ch => ({ ...DEFAULT_LOOK, ...(S.settings.look || {}), ...(ch?.look || {}) });
-const respOf = chat => ({ ...RESP_DEFAULT, ...(chat?.resp || {}) });
+const respOf = chat => ({ ...RESP_DEFAULT, ...(charById(chat?.charId)?.resp || {}), ...(chat?.resp || {}) });
 
 function sub(text, ch) {
   const c = ch?.name || '캐릭터', u = userName();
@@ -365,9 +365,8 @@ function introsOf(ch) {
 }
 function makeChat(ch, introIdx = 0) {
   const intro = introsOf(ch)[introIdx];
-  const prev = S.chats.filter(c => c.charId === ch.id).sort((a, b) => b.updatedAt - a.updatedAt)[0];
   return { id: uid(), charId: ch.id, title: `${fmtDate(Date.now())} ${intro?.title && introsOf(ch).length > 1 ? intro.title : '대화'}`, createdAt: Date.now(), updatedAt: Date.now(),
-    situation: intro?.situation || '', resp: prev?.resp ? clone(prev.resp) : undefined, memory: { summary: '', events: [], upto: 0 },
+    situation: intro?.situation || '', memory: { summary: '', events: [], upto: 0 },
     messages: intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim()], sel: 0, t: Date.now() }] : [] };
 }
 async function startNewChat(ch, replace) {
@@ -460,6 +459,11 @@ function activeLore(ch, hist) {
   const scan = hist.slice(-Math.max(1, S.settings.loreScan)).map(m => m.swipes[m.sel] || '').join('\n').toLowerCase();
   const books = S.lores.filter(b => b.global || (ch.loreIds || []).includes(b.id));
   const hits = [];
+  for (const e of ch.lore || []) {
+    if (e.enabled === false || !e.content?.trim()) continue;
+    const keys = String(e.keys || '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
+    if (ch.loreAllConst || e.constant || keys.some(k => scan.includes(k))) hits.push({ ...e, book: ch.name });
+  }
   for (const b of books) for (const e of b.entries || []) {
     if (e.enabled === false || !e.content?.trim()) continue;
     const keys = String(e.keys || '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
@@ -491,7 +495,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
   const fields = String(ch.statusFields || '').split(',').map(s => s.trim()).filter(Boolean);
   const useStatus = !task && ch.statusOn && fields.length;
   const prevSt = useStatus ? latestStatus(hist) : null;
-  const enabledNotes = notes().filter(n => n.on && n.content?.trim());
+  const enabledNotes = [...notes(), ...(ch.notes || [])].filter(n => n.on !== false && n.content?.trim());
   const system = sub([
     `너는 지금부터 "{{char}}"이(가) 되어 {{user}}와 롤플레이 대화를 이어간다.\n`,
     sec('{{char}} 설정', ch.description),
@@ -827,34 +831,68 @@ const CHAR_FIELDS2 = [
 const fieldHTML = (ch) => ([k, label, type, hint, rows]) => `<div class="field"><label for="f-${k}">${label}</label>
   ${type === 'text' ? `<input type="text" id="f-${k}" value="${esc(ch[k] || '')}">` : `<textarea id="f-${k}" rows="${rows}">${escT(ch[k] || '')}</textarea>`}
   ${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</div>`;
+const CHAR_TABS = ['정보', '인트로', '스타일', '로어북', '유저노트'];
 VIEWS.char = m => {
   const isNew = !S.params.id; const ch = isNew ? (S.params.draft || (S.params.draft = { name: '' })) : (S.params.draft || (S.params.draft = clone(charById(S.params.id) || {})));
   if (!isNew && !charById(S.params.id)) { navBack(); return; }
   if (!ch.intros) ch.intros = clone(introsOf(ch)).map(x => ({ ...x, id: x.id || uid() }));
   if (!ch.intros.length) ch.intros.push({ id: uid(), title: '기본 인트로', situation: '', mes: '' });
+  ch.lore = ch.lore || []; ch.notes = ch.notes || [];
+  const r = { ...RESP_DEFAULT, ...(ch.resp || {}) };
+  const tab = S.params.tab || '정보';
   const lores = S.lores.filter(b => !b.global);
+  const pane = (name, html) => `<section class="ctab ${tab === name ? 'on' : ''}" data-tab="${name}">${html}</section>`;
   m.innerHTML = `${bar(isNew ? '새 캐릭터' : '캐릭터 수정', `<button class="btn sm" data-act="saveChar">저장</button>`)}
-  <div class="scroll"><div class="form-wrap pad">
+  <div class="tabs">${CHAR_TABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-act="charTab" data-v="${t}">${t}${t === '로어북' && ch.lore.length ? ` <span class="cnt">${ch.lore.length}</span>` : ''}${t === '유저노트' && ch.notes.length ? ` <span class="cnt">${ch.notes.length}</span>` : ''}</button>`).join('')}</div>
+  <div class="scroll" id="charScroll"><div class="form-wrap pad">
+  ${pane('정보', `
     <div class="hero"><div id="avPrev">${avatar({ name: ch.name, avatar: ch.avatar }, 'lg')}</div>
       <div class="row"><button class="btn sm sub" data-act="pickAvatar">이미지 선택</button>${ch.avatar ? '<button class="btn sm ghost" data-act="clearAvatar">이미지 삭제</button>' : ''}</div></div>
-    ${CHAR_FIELDS.map(fieldHTML(ch)).join('')}
+    ${CHAR_FIELDS.filter(f => f[0] !== 'scenario').map(fieldHTML(ch)).join('')}`)}
+  ${pane('인트로', `
+    ${fieldHTML(ch)(CHAR_FIELDS.find(f => f[0] === 'scenario'))}
     <div class="sec0">인트로 <span class="muted">— 여러 개면 새 대화를 열 때 골라서 시작해요</span></div>
-    ${ch.intros.map((it, i) => `<div class="card intro" data-iid="${it.id}">
+    ${ch.intros.map(it => `<div class="card intro" data-iid="${it.id}">
       <div class="row" style="margin-bottom:8px"><input type="text" class="i-title grow" value="${esc(it.title)}" placeholder="인트로 제목 (예: 비 오는 밤의 재회)">${ch.intros.length > 1 ? `<button class="btn sm danger" data-act="delIntro" data-id="${it.id}">삭제</button>` : ''}</div>
       <div class="field"><label>이 인트로의 상황 (선택)</label><textarea class="i-sit" rows="2" placeholder="이 시작에만 해당하는 상황 설명">${escT(it.situation)}</textarea></div>
       <div class="field" style="margin:0"><label>첫 메시지</label><textarea class="i-mes" rows="5">${escT(it.mes)}</textarea></div></div>`).join('')}
     <button class="btn sub" style="width:100%;margin-bottom:16px" data-act="addIntro">${I.plus} 인트로 추가</button>
-    <div class="field"><label for="f-startChoices">시작 선택지 (선택)</label><textarea id="f-startChoices" rows="3" placeholder="한 줄에 하나씩. 대화 시작 때 버튼으로 보여요.">${escT(ch.startChoices || '')}</textarea><span class="hint">예: *모른 척 지나간다* / "오랜만이야." / 우산을 씌워준다</span></div>
+    <div class="field"><label for="f-startChoices">시작 선택지 (선택)</label><textarea id="f-startChoices" rows="3" placeholder="한 줄에 하나씩. 대화 시작 때 버튼으로 보여요.">${escT(ch.startChoices || '')}</textarea><span class="hint">예: *모른 척 지나간다* / "오랜만이야." / 우산을 씌워준다</span></div>`)}
+  ${pane('스타일', `
+    <p class="muted">이 캐릭터와 대화할 때의 기본값이에요. 대화 중에 메뉴 → 응답 설정에서 그 대화만 따로 바꿀 수도 있어요.</p>
+    <div class="field"><label>응답 길이</label>${seg('cLength', ['짧게', '보통', '길게'], r.length)}</div>
+    <div class="field"><label>시점</label>${seg('cPov', ['1인칭', '2인칭', '3인칭'], r.pov)}</div>
+    <div class="field"><label>시제</label>${seg('cTense', ['과거', '현재'], r.tense)}</div>
+    <div class="field"><label>행동 지문</label>${seg('cAction', ['있음', '없음'], r.action)}</div>
+    <div class="field"><label>전개 속도</label>${seg('cPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
+    <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(ENGINES).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${k}"><b>${k}</b><span>${esc(v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.')}</span></button>`).join('')}</div></div>
     <div class="card">
       <label class="switch"><input type="checkbox" id="f-statusOn" ${ch.statusOn ? 'checked' : ''}> <b>상태창 사용</b></label>
       <div class="field" style="margin:10px 0 0"><label for="f-statusFields">상태창 항목 (쉼표로 구분)</label><input type="text" id="f-statusFields" value="${esc(ch.statusFields || '날짜, 시간, 장소, 복장, 기분, 호감도')}">
-      <span class="hint">답변마다 AI가 이 항목들을 갱신해서 붙여요. 예: 날짜, 장소, 날씨, 복장, 기분, 호감도, 속마음</span></div>
+      <span class="hint">답변마다 AI가 이 항목들을 갱신해서 붙여요.</span></div>
     </div>
-    ${CHAR_FIELDS2.map(fieldHTML(ch)).join('')}
-    <div class="field"><label>연결할 로어북</label>
-      ${lores.length ? lores.map(b => `<label class="switch"><input type="checkbox" class="f-lore" value="${b.id}" ${(ch.loreIds || []).includes(b.id) ? 'checked' : ''}> ${esc(b.name)} <span class="muted">(항목 ${b.entries?.length || 0}개)</span></label>`).join('') : '<span class="hint">아직 개별 로어북이 없어요. (‘모든 캐릭터에 적용’ 로어북은 자동으로 들어가요)</span>'}
-    </div>
-    <div class="row" style="margin:8px 0 40px"><button class="btn grow" data-act="saveChar">저장</button>
+    ${CHAR_FIELDS2.map(fieldHTML(ch)).join('')}`)}
+  ${pane('로어북', `
+    <p class="muted">이 캐릭터 전용 세계관 설정이에요. 대화에 키워드가 나오면 그 항목이 AI에게 전달되고, ‘항상 포함’ 항목은 매번 전달돼요.</p>
+    <label class="switch" style="margin-bottom:12px"><input type="checkbox" id="f-loreAll" ${ch.loreAllConst ? 'checked' : ''}> 모든 항목 항상 포함</label>
+    <div class="row" style="margin-bottom:12px"><button class="btn ghost grow" data-act="ceCsv">CSV 가져오기</button><button class="btn ghost grow" data-act="ceCsvExport" ${ch.lore.length ? '' : 'disabled'}>CSV로 내보내기</button></div>
+    ${ch.lore.map((e, i) => `<div class="card lore-entry ce" data-eid="${e.id}">
+      <div class="row" style="margin-bottom:8px"><input type="text" class="e-title grow" value="${esc(e.title || '')}" placeholder="항목 ${i + 1} 이름">
+        <label class="switch"><input type="checkbox" class="e-on" ${e.enabled !== false ? 'checked' : ''}> 사용</label>
+        <label class="switch"><input type="checkbox" class="e-const" ${e.constant ? 'checked' : ''}> 항상 포함</label>
+        <button class="btn sm danger" data-act="ceDel" data-id="${e.id}">삭제</button></div>
+      <div class="field"><label>키워드 (쉼표로 구분)</label><input type="text" class="e-keys" value="${esc(e.keys)}" placeholder="예: 마탑, 마법탑, 탑주"></div>
+      <div class="field" style="margin:0"><label>내용</label><textarea class="e-content" rows="4">${escT(e.content)}</textarea></div></div>`).join('') || '<div class="empty" style="padding:20px">아직 항목이 없어요.</div>'}
+    <button class="btn sub" style="width:100%;margin-bottom:20px" data-act="ceAdd">${I.plus} 항목 추가</button>
+    <div class="field"><label>함께 쓸 공유 로어북 (선택)</label>
+      ${lores.length ? lores.map(b => `<label class="switch"><input type="checkbox" class="f-lore" value="${b.id}" ${(ch.loreIds || []).includes(b.id) ? 'checked' : ''}> ${esc(b.name)} <span class="muted">(항목 ${b.entries?.length || 0}개)</span></label>`).join('') : '<span class="hint">여러 캐릭터가 같이 쓰는 로어북은 메인 화면의 ‘로어북’ 메뉴에서 만들 수 있어요.</span>'}
+    </div>`)}
+  ${pane('유저노트', `
+    <p class="muted">이 캐릭터와 대화할 때만 AI가 꼭 지키는 지시예요. 모든 캐릭터 공통 노트는 메인 화면의 ‘유저노트’ 메뉴에 있어요.</p>
+    ${ch.notes.map(n => `<div class="card note cn" data-nid="${n.id}"><div class="row" style="margin-bottom:8px;flex-wrap:nowrap"><label class="switch"><input type="checkbox" class="n-on" ${n.on !== false ? 'checked' : ''}></label><input type="text" class="n-title grow" value="${esc(n.title)}" placeholder="노트 제목"><button class="btn sm danger" data-act="cnDel" data-id="${n.id}">삭제</button></div>
+      <textarea class="n-content" rows="3" placeholder="AI에게 줄 지시">${escT(n.content)}</textarea></div>`).join('') || '<div class="empty" style="padding:20px">아직 노트가 없어요.</div>'}
+    <button class="btn sub" style="width:100%" data-act="cnAdd">${I.plus} 노트 추가</button>`)}
+    <div class="row" style="margin:20px 0 40px"><button class="btn grow" data-act="saveChar">저장</button>
       ${isNew ? '' : `<button class="btn ghost" data-act="exportChar" data-id="${S.params.id}">카드 내보내기</button><button class="btn danger" data-act="delChar" data-id="${S.params.id}">삭제</button>`}</div>
   </div></div>`;
 };
@@ -865,6 +903,10 @@ function readCharForm() {
   d.intros = $$('.intro').map(c => ({ id: c.dataset.iid, title: $('.i-title', c).value.trim(), situation: $('.i-sit', c).value, mes: $('.i-mes', c).value }));
   d.firstMes = d.intros[0]?.mes || ''; d.altGreetings = '';
   d.loreIds = $$('.f-lore').filter(x => x.checked).map(x => x.value);
+  d.loreAllConst = $('#f-loreAll').checked;
+  d.lore = $$('.lore-entry.ce').map(c => ({ id: c.dataset.eid, title: $('.e-title', c).value.trim(), keys: $('.e-keys', c).value, content: $('.e-content', c).value, enabled: $('.e-on', c).checked, constant: $('.e-const', c).checked, order: 100 }));
+  d.notes = $$('.note.cn').map(c => ({ id: c.dataset.nid, title: $('.n-title', c).value, content: $('.n-content', c).value, on: $('.n-on', c).checked }));
+  d.resp = { length: segVal('cLength'), pov: segVal('cPov'), tense: segVal('cTense'), action: segVal('cAction'), pace: segVal('cPace'), engine: $('.engine.on')?.dataset.v || '기본' };
   return d;
 }
 async function saveChar() {
@@ -1140,7 +1182,7 @@ async function importCharFile() {
       if (cb?.entries?.length) book = { name: `${ch.name} 로어북`, global: false, entries: cb.entries.map(e => ({ id: uid(), keys: (e.keys || []).join(', '), content: e.content || '', constant: !!e.constant, enabled: e.enabled !== false, order: e.insertion_order ?? 100 })) };
     }
     ch.id = uid(); ch.createdAt = Date.now(); ch.avatar = ch.avatar || av; ch.loreIds = [];
-    if (book) { const b = { ...book, id: uid() }; S.lores.push(b); await put('lorebooks', b); ch.loreIds = [b.id]; }
+    if (book) ch.lore = [...(ch.lore || []), ...book.entries.map(e => ({ ...e, id: uid() }))];
     S.chars.push(ch); await put('characters', ch);
     renderSide(); toast(`‘${ch.name}’ 캐릭터를 가져왔어요${book ? ' (로어북 포함)' : ''}`);
   } catch (e) { toast('가져오기 실패: ' + e.message, true); }
@@ -1283,7 +1325,7 @@ const A = {
       <div class="field"><label>행동 지문</label>${seg('rAction', ['있음', '없음'], r.action)}</div>
       <div class="field"><label>전개 속도</label>${seg('rPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
       <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(ENGINES).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${k}"><b>${k}</b><span>${esc(v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.')}</span></button>`).join('')}</div></div>
-      <button class="btn" style="width:100%" data-act="respSave">이 대화에 적용</button></div>`, 'wide');
+      <div class="row"><button class="btn ghost grow" data-act="respReset">캐릭터 기본값으로</button><button class="btn grow" data-act="respSave">이 대화에 적용</button></div></div>`, 'wide');
   },
   pickEngine: (d, el) => { $$('.engine').forEach(b => b.classList.toggle('on', b === el)); },
   respSave: async () => {
@@ -1330,6 +1372,18 @@ const A = {
   wizAdd: d => { const inp = $(`.wiz-custom[data-k="${d.k}"]`); const v = inp.value.trim(); if (!v) return; S.params.w.name = $('#w-name').value; S.params.w.extra = $('#w-extra').value; if (!S.params.w[d.k].includes(v)) S.params.w[d.k].push(v); renderMain(); },
   wizGen: () => wizGen(),
   // --- 캐릭터 편집 ---
+  charTab: d => { readCharForm(); S.params.tab = d.v; renderMain(); $('#charScroll').scrollTop = 0; },
+  ceAdd: () => { readCharForm(); S.params.draft.lore.push({ id: uid(), title: '', keys: '', content: '', enabled: true, constant: false, order: 100 }); renderMain(); const sc = $('#charScroll'); sc.scrollTop = sc.scrollHeight; },
+  ceDel: d => { readCharForm(); S.params.draft.lore = S.params.draft.lore.filter(e => e.id !== d.id); renderMain(); },
+  ceCsv: async () => {
+    readCharForm();
+    try { const r = await loadLoreCSV(); if (!r) return; const dr = S.params.draft; dr.lore = dr.lore.filter(e => e.keys.trim() || e.content.trim()).concat(r.entries); renderMain(); toast(`항목 ${r.entries.length}개를 추가했어요. 저장을 눌러야 반영돼요`); }
+    catch (e) { toast('CSV 가져오기 실패: ' + e.message, true); }
+  },
+  ceCsvExport: () => { const d = readCharForm(); download(`${d.name || '캐릭터'}_로어북.csv`.replace(/[\\/:*?"<>|]/g, '_'), entriesToCSV(d.lore), 'text/csv'); },
+  cnAdd: () => { readCharForm(); S.params.draft.notes.push({ id: uid(), title: '', content: '', on: true }); renderMain(); const sc = $('#charScroll'); sc.scrollTop = sc.scrollHeight; },
+  cnDel: d => { readCharForm(); S.params.draft.notes = S.params.draft.notes.filter(n => n.id !== d.id); renderMain(); },
+  respReset: async () => { const chat = curChat(); delete chat.resp; await saveChat(chat); closeSheet(); toast('캐릭터 기본 스타일로 돌아갔어요'); },
   addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '' }); renderMain(); },
   delIntro: d => { readCharForm(); S.params.draft.intros = S.params.draft.intros.filter(x => x.id !== d.id); renderMain(); },
   pickAvatar: async () => {

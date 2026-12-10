@@ -202,3 +202,9 @@ textarea{resize:vertical;min-height:80px}
 .ph-photo span{font-size:22px}
 .navrow.four button{font-size:11px}
 .hint{font-size:12px;color:var(--muted)}
+/* 캐릭터 편집 탭 */
+.tabs{display:flex;gap:2px;padding:6px 10px 0;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto;flex:none;scrollbar-width:none}
+.tabs button{flex:1 0 auto;border:0;background:none;padding:10px 12px;font-weight:700;font-size:14px;color:var(--muted);border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap}
+.tabs button.on{color:var(--mint-d);border-bottom-color:var(--mint-d)}
+.tabs .cnt{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--mint-l);color:var(--mint-d);font-size:11px;line-height:18px}
+.ctab{display:none}.ctab.on{display:block}
