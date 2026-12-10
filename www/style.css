@@ -448,3 +448,75 @@ textarea{resize:vertical;min-height:80px}
 .fulled textarea{flex:1;margin:12px 14px 0;width:auto;resize:none;font-size:15px;line-height:1.7;border-radius:12px}
 .selbox{white-space:pre-wrap;user-select:text;-webkit-user-select:text;background:var(--mint-xl);border-radius:10px;padding:12px;max-height:55dvh;overflow:auto;margin-bottom:10px;line-height:1.7}
 .list .item.on{background:var(--mint-xl)}
+
+/* ⚙ 채팅 설정 시트 */
+.sheet.cs-sheet{max-width:560px;height:86dvh;max-height:86dvh;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.sheet.cs-sheet>h3{display:none}
+.cs{display:flex;flex-direction:column;height:100%;min-height:0}
+.cs-scroll{flex:1;overflow:auto;padding:14px 14px 10px;display:flex;flex-direction:column;gap:10px}
+.cs-tabs{display:flex;align-items:center;gap:4px;border-top:1px solid var(--line);padding:6px 10px max(8px,env(safe-area-inset-bottom));background:var(--card)}
+.cs-tabs button{flex:1;border:0;background:none;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;padding:6px 0;cursor:pointer;border-radius:10px}
+.cs-tabs button span{font-size:17px;filter:grayscale(1);opacity:.7}.cs-tabs button.on{color:var(--ink);font-weight:700}.cs-tabs button.on span{filter:none;opacity:1}
+.cs-tabs .cs-x{flex:none;width:40px;height:40px;border-radius:50%;background:var(--mint-xl);font-size:15px;color:var(--ink)}
+.cs-card{flex:none;background:var(--mint-xl);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.cs-card .field{margin-bottom:8px}
+.cs-sec{font-weight:700;font-size:15px;margin-bottom:2px}
+.cs-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;font-size:14px}
+.cs-row small{display:block;font-size:12px;color:var(--muted);font-weight:400}
+.cs-row select{width:auto;min-width:120px;padding:6px 10px}
+.cs-link{border:0;background:none;width:100%;text-align:left;color:var(--ink);cursor:pointer;padding:0}
+.cs-link .dots{display:flex;gap:3px;align-items:center;color:var(--muted)}.cs-link .dots i{width:12px;height:12px;border-radius:50%;display:inline-block;border:1px solid var(--line)}
+.cs-tl{font-size:16px}
+.cs-4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.cs-4 button{border:0;background:var(--field);border-radius:10px;padding:10px 2px;font-size:12px;color:var(--ink);display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}.cs-4 span{font-size:15px}
+.cs-themes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.cs-th{border:1px solid var(--line);background:var(--field);border-radius:12px;padding:8px 4px 8px;font-size:12px;color:var(--ink);display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;position:relative}
+.cs-th.on{border-color:var(--mint-d);box-shadow:0 0 0 1px var(--mint-d) inset}
+.cs-th sup{position:absolute;top:4px;right:4px;font-size:8px;background:var(--mint-d);color:#fff;border-radius:4px;padding:0 3px}
+.thi{width:46px;height:30px;border-radius:6px;background:var(--mint-xl);display:flex;flex-direction:column;justify-content:center;gap:4px;padding:0 6px}
+.thi i{display:block;height:4px;border-radius:2px;background:var(--muted);opacity:.6}
+.th-chat i:nth-child(2){width:60%;margin-left:auto;background:var(--mint-d);opacity:1}.th-chat i:nth-child(3){width:70%}
+.th-script i{width:80%}.th-script i:nth-child(1){width:40%;background:var(--mint-d);opacity:1}
+.th-novel i:nth-child(2){width:60%;margin:0 auto;background:var(--mint-d);opacity:1}
+.th-cinema{background:#1B1B22}.th-cinema i{background:#fff}.th-cinema i:nth-child(1){width:30%;background:var(--mint)}
+.cs-head{display:flex;align-items:center;gap:6px;font-size:16px}
+.cs-prev{flex:none;border-radius:14px;overflow:hidden;border:1px solid var(--line)}
+.cs-prev .msgs{padding:10px 12px 12px;gap:10px;max-width:none}
+.cs-dots{display:flex;align-items:center;gap:5px;padding:7px 10px;font-size:11px;color:var(--muted);background:rgba(127,127,140,.12)}.cs-dots i{width:7px;height:7px;border-radius:50%;background:#F27171}.cs-dots i:nth-child(2){background:#F2C94C}.cs-dots i:nth-child(3){background:#6FCF97}.cs-dots span{margin-left:auto}
+.stp{display:inline-flex;align-items:center;background:var(--field);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.stp button{border:0;background:none;width:34px;height:32px;font-size:16px;color:var(--ink);cursor:pointer}.stp b{min-width:48px;text-align:center;font-variant-numeric:tabular-nums}
+.cs-colors{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.cs-ck{display:flex;justify-content:space-between;align-items:center;border:1px solid transparent;background:var(--mint-xl);border-radius:10px;padding:9px 10px;font-size:13px;color:var(--muted);cursor:pointer}
+.cs-ck.wide{grid-column:span 2}.cs-ck.on{border-color:var(--mint-d);color:var(--ink);font-weight:700}
+.cs-ck i{width:20px;height:20px;border-radius:50%;border:1px solid var(--line)}.cs-ck i.none{background:repeating-conic-gradient(#bbb 0 25%,#fff 0 50%) 50%/8px 8px!important}
+.cs-pal{flex:none;display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:6px;background:var(--mint-xl);border-radius:12px;padding:10px}
+.cs-pal .sw{width:100%;aspect-ratio:1;border-radius:50%;border:1px solid var(--line);cursor:pointer;padding:0}
+.cs-pal .sw.on{outline:2px solid var(--mint-d);outline-offset:2px}
+.cs-pal .sw.none{background:repeating-conic-gradient(#bbb 0 25%,#fff 0 50%) 50%/8px 8px}
+.cs-pal .rainbow{background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);position:relative;overflow:hidden}.cs-pal .rainbow input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.sw-row input[type=checkbox]{width:40px;height:22px;appearance:none;background:var(--line);border-radius:12px;position:relative;cursor:pointer;flex:none}
+.sw-row input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
+.sw-row input[type=checkbox]:checked{background:var(--mint-d)}.sw-row input[type=checkbox]:checked::after{left:21px}
+.cs-me{flex-direction:row;align-items:center;gap:12px}.cs-me .av.lg{width:56px;height:56px;font-size:22px}.cs-desc{font-size:12px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.cs-prof{display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:var(--field);border-radius:12px;padding:8px 10px;cursor:pointer;color:var(--ink);text-align:left;margin-bottom:6px;width:100%}
+.cs-prof.on{border-color:var(--mint-d)}.cs-prof small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:56vw}
+/* 뷰어 설정이 대화에 반영 */
+.chatbg .msgs{font-family:var(--chat-ff,inherit);letter-spacing:var(--chat-ls,0);padding-left:var(--chat-pad,12px);padding-right:var(--chat-pad,12px)}
+.chatbg .bub,.chatbg .rf-n,.chatbg .rf-bub{line-height:var(--chat-lh,1.75)}
+.chatbg .rf-body{gap:var(--chat-pg,10px)}
+.chatbg.wrap-char .bub,.chatbg.wrap-char .rf-n,.chatbg.wrap-char .rf-bub{word-break:break-all}
+.chatbg:not(.wrap-char) .rf-n,.chatbg:not(.wrap-char) .rf-bub,.chatbg:not(.wrap-char) .bub{word-break:keep-all;overflow-wrap:anywhere}
+.chatbg.al-just .rf-n,.chatbg.al-just .bub{text-align:justify}
+.chatbg.no-img .sit-img{display:none}
+.chatbg .rf-bub em,.chatbg .m.assistant .bub em{color:var(--act,inherit)}
+.chatbg .rf-bub{color:var(--dial,var(--txt,var(--ink)))}
+.chatbg .m.user .bub .q{color:var(--u-dial,inherit)}.chatbg .m.user .bub em{color:var(--u-act,inherit)}
+/* 시네마 테마 */
+.chatbg.cinema .msgs{gap:16px}
+.chatbg.cinema .rf-s .av{display:none}
+.chatbg.cinema .rf-sb{max-width:100%;width:100%}
+.chatbg.cinema .rf-name{background:rgba(20,20,28,.85);color:#fff;border-radius:8px 8px 0 0;padding:4px 12px;width:fit-content;font-size:13px}
+.chatbg.cinema .rf-bub{background:rgba(25,25,34,.78);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.08);border-radius:0 12px 12px 12px;color:#fff;width:100%;max-width:100%}
+.chatbg.cinema .rf-n{color:#D8D8E2;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.chatbg.cinema .m.user .bub{background:rgba(80,80,170,.55);color:#fff;border:0}
+.cs-row .seg button{white-space:nowrap}

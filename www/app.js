@@ -47,7 +47,8 @@ const DEFAULT_SHORTCUTS = [
   { id: 's5', cmd: '/속마음', text: '(OOC: 이번 답변 끝에 {{char}}의 속마음을 괄호로 한두 문장 덧붙여줘.)' },
 ];
 const BUILTIN_CMDS = [{ cmd: '/요약', text: '지금까지의 대화를 바로 요약해 기억에 저장해요' }];
-const DEFAULT_LOOK = { theme: 'chat', fs: 15, uBub: '#D9F6F2', cBub: '#FFFFFF', txt: '#1F3A45', narr: '#5F7A86', dial: '#2F86B8', bg: '#F3FAFB', bgImg: '', dim: 0.35 };
+const DEFAULT_LOOK = { theme: 'chat', fs: 15, uBub: '#D9F6F2', cBub: '#FFFFFF', txt: '#1F3A45', narr: '#5F7A86', dial: '#2F86B8', bg: '#F3FAFB', bgImg: '', dim: 0.35,
+  act: '', uDial: '', uAct: '', font: 'pretendard', lh: 1.8, pg: 10, ls: 0, wrap: 'word', align: 'left', block: 'merge', pad: 12, showImg: true, haptic: true, typing: 10 };
 const LOOK_PRESETS = {
   '민트': { uBub: '#D9F6F2', cBub: '#FFFFFF', txt: '#1F3A45', narr: '#5F7A86', dial: '#2F86B8', bg: '#F3FAFB' },
   '하늘': { uBub: '#DDF0FC', cBub: '#FFFFFF', txt: '#1E3550', narr: '#61788F', dial: '#14897F', bg: '#EEF7FD' },
@@ -105,6 +106,8 @@ const isFinePointer = matchMedia('(pointer:fine)').matches;
 const notes = () => S.settings.notes || DEFAULT_NOTES;
 const shortcuts = () => S.settings.shortcuts || DEFAULT_SHORTCUTS;
 const DARK_LOOK = { uBub: '#3A3A7A', cBub: '#2A2A35', txt: '#ECECF3', narr: '#C9C9D6', dial: '#FFFFFF', bg: '#141419' };
+const FONTS = { pretendard: ['프리텐다드', '"Pretendard",-apple-system,sans-serif', 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css'], nanumgothic: ['나눔고딕', '"Nanum Gothic",sans-serif', 'Nanum+Gothic:wght@400;700'], noto: ['노토 산스', '"Noto Sans KR",sans-serif', 'Noto+Sans+KR:wght@400;700'], gowundodum: ['고운돋움', '"Gowun Dodum",sans-serif', 'Gowun+Dodum'], nanummyeongjo: ['나눔명조', '"Nanum Myeongjo",serif', 'Nanum+Myeongjo:wght@400;700'], gowunbatang: ['고운바탕', '"Gowun Batang",serif', 'Gowun+Batang:wght@400;700'] };
+function loadFont(k) { const f = FONTS[k]; if (!f || document.getElementById('font-' + k)) return; const l = document.createElement('link'); l.id = 'font-' + k; l.rel = 'stylesheet'; l.href = f[2].startsWith('http') ? f[2] : `https://fonts.googleapis.com/css2?family=${f[2]}&display=swap`; document.head.append(l); }
 const appDark = () => document.documentElement.dataset.theme === 'dark';
 // 다크 모드에서는 '라이트 기본값 그대로'인 색은 다크 기본값으로 바꿔서 씀 (직접 고른 색은 유지)
 const lookOf = ch => { const L = { ...DEFAULT_LOOK, ...(S.settings.look || {}), ...(ch?.look || {}) };
@@ -251,7 +254,7 @@ function metaLine(status) {
   return `<div class="rf-meta">${place ? `<span>📍 ${esc(place)}</span>` : ''}${when ? `<span>🕒 ${esc(when)}</span>` : ''}</div>`;
 }
 // ---------- 리핀형 대화 화면: 나레이션은 본문처럼, 대사는 아바타+이름+말풍선 ----------
-const rfMode = ch => lookOf(ch).theme === 'chat';
+const rfMode = ch => ['chat', 'cinema'].includes(lookOf(ch).theme);
 const aBodyHTML = (text, ch) => rfMode(ch) ? riffinHTML(text, ch) : fmtRich(text, ch);
 function riffinHTML(text, ch) {
   const out = []; let last = 0, m; CARD_RE.lastIndex = 0; text = String(text || '');
@@ -266,7 +269,8 @@ function riffinHTML(text, ch) {
 function rfLines(t, ch) {
   const cast = [ch, ...(ch?.cast || [])], imgs = ch?.images || [], parts = [];
   const pushN = x => { x = x.replace(/^\s*\*+|\*+\s*$/g, '').trim(); if (x && !/^\*+$/.test(x)) parts.push({ k: 'n', t: x }); };
-  const pushS = (who, x) => { x = x.trim().replace(/^["“「]|["”」]$/g, ''); const p = parts.at(-1); if (p && p.k === 's' && p.who === who) p.t += '\n' + x; else parts.push({ k: 's', who, t: x }); };
+  const split = lookOf(ch).block === 'split';
+  const pushS = (who, x) => { x = x.trim().replace(/^["“「]|["”」]$/g, ''); const p = parts.at(-1); if (!split && p && p.k === 's' && p.who === who) p.t += '\n' + x; else parts.push({ k: 's', who, t: x }); };
   for (let line of t.split('\n')) {
     const im = line.match(/^\s*<img:([^>]+)>\s*$/);
     if (im) { const g = imgs.find(x => x.tag.trim() === im[1].trim()); if (g) parts.push({ k: 'i', g }); continue; }
@@ -474,10 +478,17 @@ function applyLook(el, ch) {
   const L = lookOf(ch);
   el.style.setProperty('--u-bub', L.uBub); el.style.setProperty('--c-bub', L.cBub); el.style.setProperty('--txt', L.txt);
   el.style.setProperty('--narr', L.narr); el.style.setProperty('--dial', L.dial); el.style.setProperty('--chat-fs', L.fs + 'px');
+  const sp = (k, v) => v ? el.style.setProperty(k, v) : el.style.removeProperty(k);
+  sp('--act', L.act); sp('--u-dial', L.uDial); sp('--u-act', L.uAct);
+  loadFont(L.font); el.style.setProperty('--chat-ff', (FONTS[L.font] || FONTS.pretendard)[1]);
+  el.style.setProperty('--chat-lh', L.lh); el.style.setProperty('--chat-pg', L.pg + 'px'); el.style.setProperty('--chat-ls', (L.ls / 100) + 'em'); el.style.setProperty('--chat-pad', L.pad + 'px');
+  el.classList.toggle('wrap-char', L.wrap === 'char'); el.classList.toggle('al-just', L.align === 'justify'); el.classList.toggle('blk-split', L.block === 'split'); el.classList.toggle('no-img', L.showImg === false);
   el.style.background = L.bgImg ? `linear-gradient(rgba(0,0,0,${L.dim}),rgba(0,0,0,${L.dim})), url("${L.bgImg}") center/cover` : L.bg;
   const dark = L.bgImg || isDark(L.bg);
   el.classList.toggle('on-dark', !!dark);
   const box = $('#msgs', el); if (box) box.className = 'msgs theme-' + L.theme;
+  el.classList.toggle('cinema', L.theme === 'cinema');
+  if (L.theme === 'cinema' && !L.bgImg) { const im = ch?.avatar; el.style.background = im ? `linear-gradient(rgba(10,10,16,.55),rgba(10,10,16,.88) 60%), url("${im}") center top/cover fixed` : '#121218'; el.classList.add('on-dark'); }
 }
 function isDark(hex) { const h = String(hex || '').replace('#', ''); if (h.length < 6) return false; const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); return (r * 299 + g * 587 + b * 114) / 1000 < 110; }
 
@@ -728,8 +739,9 @@ async function generate(chat, msg, direction) {
   const sc = $('#chatScroll'); const ch = charById(chat.charId);
   let out = '';
   try {
-    for await (const piece of streamChat(prompt, ctrl.signal, { maxTokens: prompt.maxTokens })) {
-      out += piece; msg.swipes[msg.sel] = out;
+    const LK = lookOf(ch), delay = Math.max(0, (10 - (LK.typing ?? 10)) * 7);
+    for await (const piece of streamChat(prompt, ctrl.signal, { maxTokens: prompt.maxTokens, think: S.settings.think })) {
+      out += piece; msg.swipes[msg.sel] = out; if (delay) await new Promise(r => setTimeout(r, delay));
       const el = $('#b-' + msg.id);
       if (el) {
         const near = sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140;
@@ -748,6 +760,7 @@ async function generate(chat, msg, direction) {
   } finally {
     S.gen = null; await saveChat(chat);
     if (S.view === 'chat' && S.params.chatId === chat.id) { renderMsgs(false); setSendBtn(); renderChips(); }
+    if (out.trim() && lookOf(charById(chat.charId)).haptic !== false) try { navigator.vibrate?.(25); } catch { }
     renderSide();
     maybeAutoSummarize(chat);
     if (chat.choiceMode && msg.swipes[msg.sel]?.trim() && curChat()?.id === chat.id) suggestReplies();
@@ -825,10 +838,10 @@ function buildPrompt(chat, uptoIdx, task = false) {
     sec('등장인물 ({{char}} 외에 필요할 때 등장시켜 직접 연기한다)', (ch.cast || []).map(c => `- ${c.name}: ${c.desc || ''}`).join('\n') + ((ch.cast || []).length ? '\n여러 인물이 말하는 장면에서는 대사 줄 앞에 "이름 | "를 붙여 누가 말하는지 표시한다.' : '')),
     sec('세계관 세부 설정 (로어북)', lore.map(e => e.content.trim()).join('\n\n')),
     sec('지금까지의 줄거리 요약', mem.summary),
-    sec('주요 사건 기록', (mem.events || []).slice(-30).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
+    sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     sec('예시 대화 (문체 참고용, 그대로 반복하지 말 것)', ch.examples),
     sec('진행 지침', [st.globalPrompt, ch.extra, task ? '' : respRules(r)].filter(s => s && s.trim()).join('\n')),
-    sec('유저노트 (반드시 지킬 것)', enabledNotes.map(n => `- ${n.content}`).join('\n')),
+    sec('유저노트 (반드시 지킬 것)', [chat.userNote?.trim(), ...enabledNotes.map(n => `- ${n.content}`)].filter(Boolean).join('\n')),
     !task && cards.length ? sec('리치카드', `문자·알림·SNS·편지·게시판 글이 이야기 속에 실제로 등장하는 순간에만, 답변 중간에 아래 형식의 카드를 넣을 수 있다. 한 답변에 최대 1개, 남발하지 말 것.\n${cards.map(k => ({ messenger: '<card type="messenger" title="대화방 이름">이름: 메시지\n이름: 메시지</card>', notice: '<card type="notice" app="앱 이름" time="시간">알림 내용</card>', sns: '<card type="sns" user="계정 이름" likes="좋아요 수">게시글 본문\nㄴ 닉네임: 댓글</card>', letter: '<card type="letter" from="보내는 사람" to="받는 사람">편지 본문</card>', board: '<card type="board" title="글 제목" user="작성자">본문\nㄴ 닉네임: 댓글</card>' }[k])).join('\n')}`) : '',
     !task && imgTags.length ? sec('상황별 이미지', `장면이 아래 태그와 잘 맞을 때만, 그 위치에 <img:태그> 를 한 줄로 넣어 이미지를 보여줄 수 있다 (한 답변에 최대 1개). 사용 가능한 태그: ${imgTags.join(', ')}`) : '',
     useStatus ? sec('상태창 규칙', sRule) : '',
@@ -873,6 +886,7 @@ function cfg() {
   const base = (prov === 'custom' ? st.baseUrl : P.base || '').trim().replace(/\/+$/, '');
   return { st, prov, P, key, model, base };
 }
+const THINK = { Low: { effort: 'low', budget: 1024 }, Mid: { effort: 'medium', budget: 4096 }, High: { effort: 'high', budget: 12000 } };
 async function* streamChat(p, signal, opts = {}) {
   const { st, prov, P, key, model, base } = cfg();
   const maxTokens = opts.maxTokens || st.maxTokens;
@@ -885,10 +899,13 @@ async function* streamChat(p, signal, opts = {}) {
     if (prov === 'openrouter') { headers['HTTP-Referer'] = location.origin.startsWith('http') ? location.origin : 'https://mintchat.local'; headers['X-Title'] = 'MintChat'; }
     const body = { model, stream: true, temperature: st.temperature, messages: [{ role: 'system', content: p.system }, ...p.messages] };
     if (prov === 'openai') body.max_completion_tokens = maxTokens; else body.max_tokens = maxTokens;
+    const think = opts.think && THINK[opts.think]; if (think) body.reasoning_effort = think.effort;
     let r = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(body), signal });
     if (r.status === 400) {
       const t = await r.clone().text();
-      if (/temperature/i.test(t)) { delete body.temperature; r = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(body), signal }); }
+      if (/temperature/i.test(t)) delete body.temperature;
+      if (/reasoning/i.test(t)) delete body.reasoning_effort;
+      if (/temperature|reasoning/i.test(t)) r = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(body), signal });
     }
     await ensureOk(r);
     for await (const d of sse(r)) {
@@ -898,11 +915,13 @@ async function* streamChat(p, signal, opts = {}) {
       const t = j.choices?.[0]?.delta?.content; if (t) yield t;
     }
   } else if (P.kind === 'anthropic') {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST', signal,
-      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, temperature: Math.min(1, st.temperature), system: p.system, messages: normalizeTurns(p.messages), stream: true }),
-    });
+    const think = opts.think && THINK[opts.think];
+    const ab = { model, max_tokens: maxTokens, temperature: Math.min(1, st.temperature), system: p.system, messages: normalizeTurns(p.messages), stream: true };
+    if (think) { ab.thinking = { type: 'enabled', budget_tokens: think.budget }; ab.max_tokens = maxTokens + think.budget; delete ab.temperature; }
+    const send = () => fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal,
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(ab) });
+    let r = await send();
+    if (r.status === 400 && think) { delete ab.thinking; ab.max_tokens = maxTokens; ab.temperature = Math.min(1, st.temperature); r = await send(); }
     await ensureOk(r);
     for await (const d of sse(r)) {
       let j; try { j = JSON.parse(d); } catch { continue; }
@@ -911,14 +930,14 @@ async function* streamChat(p, signal, opts = {}) {
     }
   } else if (P.kind === 'gemini') {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-    const r = await fetch(url, {
-      method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: p.system }] },
-        contents: normalizeTurns(p.messages).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-        generationConfig: { temperature: st.temperature, maxOutputTokens: maxTokens },
-      }),
-    });
+    const think = opts.think && THINK[opts.think];
+    const gb = { systemInstruction: { parts: [{ text: p.system }] },
+      contents: normalizeTurns(p.messages).map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      generationConfig: { temperature: st.temperature, maxOutputTokens: maxTokens + (think ? think.budget : 0) } };
+    if (think) gb.generationConfig.thinkingConfig = { thinkingBudget: think.budget };
+    const send = () => fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(gb) });
+    let r = await send();
+    if (r.status === 400 && think) { delete gb.generationConfig.thinkingConfig; gb.generationConfig.maxOutputTokens = maxTokens; r = await send(); }
     await ensureOk(r);
     let finish = '';
     for await (const d of sse(r)) {
@@ -1083,6 +1102,102 @@ function drawCapPreview() {
   const pages = renderCapture(capOpts()); S.capture.pages = pages;
   box.innerHTML = ''; const c = pages[0]; c.className = 'cap-canvas'; box.append(c);
   if (pages.length > 1) box.insertAdjacentHTML('beforeend', `<div class="muted" style="text-align:center">총 ${pages.length}장으로 나눠 저장돼요</div>`);
+}
+
+
+// ================= ⚙ 채팅 설정 시트 (리핀식: 채팅 · 출력 · 프로필 · 유저 노트) =================
+const CS_TABS = [['chat', '채팅', '💬'], ['out', '출력', '🎚'], ['prof', '프로필', '👤'], ['note', '유저 노트', '📝']];
+const THEMES4 = [['chat', '대화'], ['script', '대본'], ['novel', '소설'], ['cinema', '시네마']];
+const PALETTE = ['#FFFFFF', '#E6E6EC', '#B4B4C0', '#7C7C8A', '#4A4A56', '#2A2A33', '#141419', '#000000', '#F2C38B', '#E9D27A', '#F09A9A', '#EE9AC9', '#B9A6F2', '#93C9F0', '#86D9C3', '#A9D98E', '#26265E', '#3A3A8F', '#1F4D49', '#2E5C7A', '#5C3A7A', '#7A2E46', '#5C4A2E', '#2E5C3A'];
+const COLOR_KEYS = [['bg', '배경'], ['uBub', '내 말풍선'], ['cBub', '캐릭터 말풍선'], ['narr', '나레이션'], ['dial', '대사'], ['act', '행동지문'], ['uDial', '유저 대사'], ['uAct', '유저 행동지문']];
+const csCh = () => charById(curChat()?.charId);
+const stepper = (k, v, unit = '') => `<span class="stp"><button data-act="csStep" data-k="${k}" data-d="-1">−</button><b>${v}${unit}</b><button data-act="csStep" data-k="${k}" data-d="1">+</button></span>`;
+const segCS = (k, opts, v) => `<span class="seg sm">${opts.map(([val, n]) => `<button class="${v === val ? 'on' : ''}" data-act="csSet" data-k="${k}" data-v="${val}">${n}</button>`).join('')}</span>`;
+function csPreview(ch) {
+  const L = lookOf(ch), rf = ['chat', 'cinema'].includes(L.theme);
+  const a = '창문 너머로 노을이 스며들었다.\n"오늘 하루는 어땠어?" *고개를 살짝 기울인다*', u = '"나도 그 생각 했어." *웃으며 고개를 끄덕인다*';
+  const A2 = rf ? `<div class="m rf"><div class="body"><div class="rf-body">${riffinHTML(sub(a, ch), ch)}</div></div></div>`
+    : `<div class="m assistant">${avatar(ch, 'sm')}<div class="body"><div class="name">${esc(ch.name)}</div><div class="bub">${fmtRich(sub(a, ch), ch)}</div></div></div>`;
+  return `<div class="cs-prev chatbg" id="csPrev"><div class="cs-dots"><i></i><i></i><i></i><span>미리보기</span></div><div class="msgs">${A2}<div class="m user">${avatar(userObj(), 'sm')}<div class="body"><div class="name">${esc(userName())}</div><div class="bub">${fmt(sub(u, ch))}</div></div></div></div></div>`;
+}
+function csBody() {
+  const chat = curChat(), ch = csCh(), L = lookOf(ch), cs = S.cs;
+  if (cs.tab === 'chat') {
+    if (cs.sub === 'viewer') return `<div class="cs-head"><button class="ib" data-act="csSub" data-v="">‹</button><b>뷰어</b></div>${csPreview(ch)}
+      <div class="cs-card"><div class="cs-row"><span>글꼴</span><select data-cs="font">${Object.entries(FONTS).map(([k, f]) => `<option value="${k}" ${L.font === k ? 'selected' : ''}>${f[0]}</option>`).join('')}</select></div>
+      <div class="cs-row"><span>글자 크기</span>${stepper('fs', L.fs)}</div><div class="cs-row"><span>줄 간격</span>${stepper('lh', Number(L.lh).toFixed(1))}</div>
+      <div class="cs-row"><span>문단 간격</span>${stepper('pg', L.pg)}</div><div class="cs-row"><span>자간</span>${stepper('ls', L.ls)}</div>
+      <div class="cs-row"><span>줄바꿈</span>${segCS('wrap', [['char', '글자 단위'], ['word', '단어 단위']], L.wrap)}</div>
+      <div class="cs-row"><span>정렬</span>${segCS('align', [['left', '왼쪽'], ['justify', '양쪽']], L.align)}</div>
+      <div class="cs-row"><span>대화 블록</span>${segCS('block', [['merge', '합치기'], ['split', '분리']], L.block)}</div>
+      <div class="cs-row"><span>채팅창 좌우 여백</span>${stepper('pad', L.pad, 'px')}</div></div>
+      <button class="btn ghost" style="width:100%" data-act="csReset" data-v="viewer">↺ 기본값으로 되돌리기</button>`;
+    if (cs.sub === 'color') { const k = cs.color || 'bg';
+      return `<div class="cs-head"><button class="ib" data-act="csSub" data-v="">‹</button><b>채팅 색상</b></div>
+      <div class="cs-colors">${COLOR_KEYS.map(([kk, n]) => `<button class="cs-ck ${kk === k ? 'on' : ''} ${kk === 'bg' || kk === 'uAct' ? 'wide' : ''}" data-act="csColorKey" data-v="${kk}"><span>${n}</span><i style="background:${L[kk] || 'transparent'}" class="${L[kk] ? '' : 'none'}"></i></button>`).join('')}</div>
+      <div class="cs-pal"><button class="sw none" data-act="csColor" data-v="" title="기본값" aria-label="기본값"></button>${PALETTE.map(c => `<button class="sw ${L[k] === c ? 'on' : ''}" style="background:${c}" data-act="csColor" data-v="${c}" aria-label="${c}"></button>`).join('')}<label class="sw rainbow" title="직접 고르기"><input type="color" data-cs-color value="${/^#/.test(L[k]) ? L[k] : '#888888'}"></label></div>
+      ${csPreview(ch)}
+      <div class="cs-card"><div class="cs-row"><span>배경 사진</span><span><button class="btn sm sub" data-act="csBgImg">사진 고르기</button>${L.bgImg ? ' <button class="btn sm ghost" data-act="csBgClear">빼기</button>' : ''}</span></div>
+      ${L.bgImg ? `<div class="cs-row"><span>배경 어둡게</span>${stepper('dim', Math.round(L.dim * 100), '%')}</div>` : ''}
+      <div class="cs-row"><span>색 조합</span><span class="row" style="gap:4px">${Object.keys(LOOK_PRESETS).map(n => `<button class="btn sm ghost" data-act="csPreset" data-v="${n}">${n}</button>`).join('')}</span></div></div>
+      <button class="btn ghost" style="width:100%" data-act="csReset" data-v="color">↺ 기본값으로 되돌리기</button>`; }
+    if (cs.sub === 'fx') return `<div class="cs-head"><button class="ib" data-act="csSub" data-v="">‹</button><b>표시 · 효과</b></div>
+      <div class="cs-card"><div class="cs-sec">표시</div>
+      <label class="cs-row sw-row"><span>이미지 표시<small>상황별 이미지를 본문에 함께 표시</small></span><input type="checkbox" data-cs="showImg" ${L.showImg !== false ? 'checked' : ''}></label>
+      <label class="cs-row sw-row"><span>상태창 표시<small>답변 아래 상태창 카드</small></span><input type="checkbox" data-cs-ch="statusOn" ${ch.statusOn ? 'checked' : ''}></label>
+      <label class="cs-row sw-row"><span>선택지 모드<small>답변마다 다음 행동 선택지를 보여줘요</small></span><input type="checkbox" data-cs-chat="choiceMode" ${chat.choiceMode ? 'checked' : ''}></label></div>
+      <div class="cs-card"><div class="cs-sec">효과</div>
+      <div class="cs-row"><span>타이핑 속도<small>10은 바로바로, 낮을수록 천천히</small></span>${stepper('typing', L.typing ?? 10)}</div>
+      <label class="cs-row sw-row"><span>답변 완료 햅틱<small>답변이 다 오면 짧게 진동으로 알려요</small></span><input type="checkbox" data-cs="haptic" ${L.haptic !== false ? 'checked' : ''}></label></div>`;
+    return `<div class="cs-card"><div class="cs-row"><b class="cs-tl">${esc(chat.title)}</b><button class="ib" data-act="renameChat" data-id="${chat.id}" aria-label="이름 변경">✎</button></div>
+      <div class="cs-4"><button data-act="newChatHere"><span>＋</span>새 시간선</button><button data-act="dupChat"><span>⧉</span>복제</button><button data-act="chatList" data-id="${ch.id}"><span>⇄</span>전환</button><button data-act="exportChat" data-id="${chat.id}"><span>⇩</span>내보내기</button></div></div>
+      <div class="cs-card"><div class="cs-row"><b>대화 테마</b><button class="lnk" data-act="csSub" data-v="viewer">미리보기 ›</button></div>
+      <div class="cs-themes">${THEMES4.map(([v, n]) => `<button class="cs-th ${L.theme === v ? 'on' : ''}" data-act="csSet" data-k="theme" data-v="${v}"><span class="thi th-${v}"><i></i><i></i><i></i></span>${n}${v === 'cinema' ? '<sup>BETA</sup>' : ''}</button>`).join('')}</div></div>
+      <div class="cs-card">
+      <button class="cs-row cs-link" data-act="csSub" data-v="viewer"><span>뷰어</span><span class="muted">${FONTS[L.font]?.[0] || '프리텐다드'} · ${L.fs}px ›</span></button>
+      <button class="cs-row cs-link" data-act="csSub" data-v="color"><span>채팅 색상</span><span class="dots">${['uBub', 'cBub', 'narr', 'dial', 'act', 'uDial'].map(k => `<i style="background:${L[k] || 'var(--line)'}"></i>`).join('')} ›</span></button>
+      <button class="cs-row cs-link" data-act="lookSheet"><span>상세 꾸미기</span><span class="muted">예전 방식 ›</span></button>
+      <button class="cs-row cs-link" data-act="csSub" data-v="fx"><span>표시 · 효과</span><span class="muted">이미지 · 상태창 · 선택지 ›</span></button></div>`;
+  }
+  if (cs.tab === 'out') { const r = respOf(chat), st = S.settings;
+    const sg = (k, opts, v) => `<div class="seg" data-k="${k}">${opts.map(o => `<button type="button" data-act="segPick" data-v="${esc(o)}" class="${o === v ? 'on' : ''}">${esc(o)}</button>`).join('')}</div>`;
+    return `<div class="cs-card"><div class="cs-sec">응답 설정</div>
+      <div class="field"><label>사고량</label>${segCS('think', [['', '기본'], ['Low', 'Low'], ['Mid', 'Mid'], ['High', 'High']], st.think || '')}<span class="hint">생각하는 모델(o-시리즈·Claude·Gemini 2.5 등)에서만 적용돼요. 높을수록 느리고 비용이 늘어요.</span></div>
+      <div class="field"><label>응답 길이</label>${sg('rLength', ['짧게', '보통', '길게'], r.length)}</div>
+      <div class="field"><label>기억 주입량</label>${segCS('memInject', [['낮음', '낮음'], ['보통', '보통'], ['높음', '높음']], st.memInject || '보통')}<span class="hint">현재 상황과 관련된 사건을 최대 ${({ 낮음: 10, 보통: 30, 높음: 80 })[st.memInject || '보통']}개 넣어요.</span></div></div>
+      <div class="cs-card"><div class="cs-sec">스타일</div>
+      <div class="field"><label>문체 엔진</label><select id="cs-engine">${Object.keys(ENGINES).map(k => `<option ${k === r.engine ? 'selected' : ''}>${k}</option>`).join('')}</select><span class="hint" id="cs-eng-d">${esc(ENGINES[r.engine] || '')}</span></div>
+      <div class="field"><label>나레이션</label>${sg('rNarr', ['기본', '대사 위주', '나레이션 없음'], r.narration)}</div>
+      <div class="field"><label>시점</label>${sg('rPov', ['1인칭', '2인칭', '3인칭'], r.pov)}</div>
+      <div class="field"><label>시제</label>${sg('rTense', ['과거', '현재'], r.tense)}</div>
+      <div class="field"><label>행동 지문</label>${sg('rAction', ['있음', '없음'], r.action)}</div>
+      <div class="field"><label>전개 속도</label>${sg('rPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
+      <div class="field"><label>능동성</label>${sg('rActive', ['낮음', '보통', '높음'], r.active)}</div>
+      <div class="row"><button class="btn ghost grow" data-act="respReset">캐릭터 기본값</button><button class="btn grow" data-act="csRespSave">이 대화에 적용</button></div></div>`; }
+  if (cs.tab === 'prof') { const ps = (ch.userProfiles || []).filter(x => x.name?.trim()), cur = chat.userProfile?.name;
+    return `<div class="cs-card cs-me">${avatar(userObj(), 'lg')}<div class="grow"><b>${esc(userName())}</b><div class="muted cs-desc">${esc(chat.userProfile?.desc || persona()?.desc || '설명이 없어요')}</div></div></div>
+      <div class="cs-card"><div class="cs-sec">이 대화에서 쓸 프로필</div>${ps.length ? '<div class="muted" style="font-size:12px;margin:2px 0 6px">제작자 제공 프로필</div>' : ''}
+      ${ps.map(x => `<button class="cs-prof ${cur === x.name ? 'on' : ''}" data-act="pickProfile" data-c="${chat.id}" data-id="${x.id}">${avatar(x, 'sm')}<span class="grow"><b>${esc(x.name)}</b><small>${esc(x.desc || '')}</small></span>${cur === x.name ? '✓' : ''}</button>`).join('')}
+      <div class="muted" style="font-size:12px;margin:10px 0 6px">내 프로필 (페르소나)</div>
+      ${S.personas.map(x => `<button class="cs-prof ${!cur && S.settings.activePersona === x.id ? 'on' : ''}" data-act="csPersona" data-id="${x.id}">${avatar(x, 'sm')}<span class="grow"><b>${esc(x.name)}</b><small>${esc(x.desc || '')}</small></span>${!cur && S.settings.activePersona === x.id ? '✓' : ''}</button>`).join('') || '<p class="hint">아직 페르소나가 없어요.</p>'}
+      <button class="btn sub" style="width:100%;margin-top:8px" data-act="nav" data-v="persona">＋ 새 프로필 추가 · 관리</button></div>`; }
+  return `<div class="cs-card"><div class="cs-sec">이 대화의 유저 노트</div><p class="hint" style="margin-top:0">이 대화에서만 AI가 꼭 지킬 설정·요청을 적어요. (모든 대화에 쓰는 노트는 아래 ‘공용 노트’)</p>
+    <textarea id="cs-note" rows="10" maxlength="5000" placeholder="예: 리리는 레오의 연인이다. 둘은 동거 중이다.">${escT(chat.userNote || '')}</textarea>
+    <div class="row" style="margin-top:6px"><span class="muted" style="font-size:12px"><span id="cs-note-n">${(chat.userNote || '').length}</span> / 5000</span><span class="grow"></span><button class="btn sm ghost" data-act="csNoteImport">가져오기</button><button class="btn sm" data-act="csNoteSave">✓ 저장</button></div></div>
+    <div class="cs-card"><div class="cs-sec">공용 노트 (모든 대화)</div>${notes().map(n => `<label class="switch note-row"><input type="checkbox" data-act="toggleNote" data-id="${n.id}" ${n.on ? 'checked' : ''}> <span><b>${esc(n.title)}</b><br><span class="muted">${esc(n.content)}</span></span></label>`).join('') || '<p class="hint">공용 노트가 없어요.</p>'}
+    <button class="btn ghost" style="width:100%;margin-top:6px" data-act="gotoNotes">공용 노트 · 단축어 편집</button></div>`;
+}
+function openCS() {
+  const html = `<div class="cs"><div class="cs-scroll" id="csScroll">${csBody()}</div>
+    <div class="cs-tabs"><button class="cs-x" data-act="closeSheet" aria-label="닫기">✕</button>${CS_TABS.map(([k, n, i]) => `<button class="${S.cs.tab === k ? 'on' : ''}" data-act="csTab" data-v="${k}"><span>${i}</span>${n}</button>`).join('')}</div></div>`;
+  const open = $('.sheet .cs');
+  if (open) { const y = $('#csScroll').scrollTop; open.outerHTML = html; $('#csScroll').scrollTop = S.cs.keepY ? y : 0; S.cs.keepY = false; }
+  else sheet('', html, 'wide cs-sheet');
+  const pv = $('#csPrev'); if (pv) applyLook(pv, csCh());
+}
+async function csSaveLook(patch) {
+  const ch = csCh(); ch.look = { ...(ch.look || {}), ...patch }; await put('characters', ch);
+  applyLook($('#chatScroll'), ch); renderMsgs(false); S.cs.keepY = true; openCS();
 }
 
 // ================= 핸드폰 엿보기 =================
@@ -1914,7 +2029,32 @@ const A = {
   },
   choiceToggle: async () => { const chat = curChat(); chat.choiceMode = !chat.choiceMode; await saveChat(chat); closeSheet(); renderChat($('#main')); toast(chat.choiceMode ? '선택지 모드를 켰어요' : '선택지 모드를 껐어요'); if (chat.choiceMode && chat.messages.at(-1)?.role === 'assistant') suggestReplies(); else { S.chips = null; renderChips(); } },
   suggestOnce: () => { closeSheet(); suggestReplies(); },
-  chatSettings: () => A.lookSheet(),
+  chatSettings: () => { S.cs = { tab: 'chat', sub: null }; openCS(); },
+  csTab: d => { S.cs.tab = d.v; S.cs.sub = null; openCS(); },
+  csSub: d => { S.cs.sub = d.v || null; openCS(); },
+  csSet: async d => {
+    if (d.k === 'think' || d.k === 'memInject') { S.settings[d.k] = d.v; await saveSettings(); S.cs.keepY = true; return openCS(); }
+    await csSaveLook({ [d.k]: d.v });
+  },
+  csStep: async d => {
+    const L = lookOf(csCh()), dd = +d.d;
+    const R = { fs: [12, 24, 1], lh: [1.2, 2.6, 0.1], pg: [0, 30, 2], ls: [-5, 10, 1], pad: [0, 40, 2], typing: [1, 10, 1], dim: [0, 80, 5] }[d.k];
+    let v = d.k === 'dim' ? Math.round(L.dim * 100) : Number(L[d.k] ?? DEFAULT_LOOK[d.k]);
+    v = Math.min(R[1], Math.max(R[0], +(v + dd * R[2]).toFixed(1)));
+    await csSaveLook({ [d.k]: d.k === 'dim' ? v / 100 : v });
+  },
+  csReset: async d => { const ch = csCh(); const keys = d.v === 'viewer' ? ['font', 'fs', 'lh', 'pg', 'ls', 'wrap', 'align', 'block', 'pad'] : ['bg', 'uBub', 'cBub', 'narr', 'dial', 'act', 'uDial', 'uAct', 'txt', 'bgImg', 'dim'];
+    const lk = { ...(ch.look || {}) }; for (const k of keys) delete lk[k]; ch.look = lk; await put('characters', ch); applyLook($('#chatScroll'), ch); renderMsgs(false); openCS(); toast('기본값으로 되돌렸어요'); },
+  csColorKey: d => { S.cs.color = d.v; S.cs.keepY = true; openCS(); },
+  csColor: async d => { const k = S.cs.color || 'bg'; const patch = { [k]: d.v }; if (k === 'bg' && d.v) patch.bgImg = ''; if (!d.v && DEFAULT_LOOK[k]) patch[k] = DEFAULT_LOOK[k]; await csSaveLook(patch); },
+  csPreset: async d => { await csSaveLook({ ...LOOK_PRESETS[d.v] }); },
+  csBgImg: async () => { const f = await pickFile('image/*'); if (!f) return; await csSaveLook({ bgImg: await fileToImage(f, 1400, false, 0.8) }); },
+  csBgClear: async () => { await csSaveLook({ bgImg: '' }); },
+  dupChat: async () => { const chat = curChat(); const c = { ...clone(chat), id: uid(), title: `${chat.title} (복제)`, createdAt: Date.now() }; S.chats.push(c); await saveChat(c); closeSheet(); S.params = { chatId: c.id }; render(); toast('시간선을 복제했어요'); },
+  csRespSave: async () => { const chat = curChat(); chat.resp = { ...(chat.resp || {}), length: segVal('rLength'), pov: segVal('rPov'), tense: segVal('rTense'), action: segVal('rAction'), pace: segVal('rPace'), narration: segVal('rNarr'), active: segVal('rActive'), engine: $('#cs-engine').value }; await saveChat(chat); toast('이 대화에 적용했어요'); },
+  csPersona: async d => { const chat = curChat(); chat.userProfile = null; await saveChat(chat); S.settings.activePersona = d.id; await saveSettings(); S.ctxUser = null; renderChat($('#main')); S.cs.keepY = true; openCS(); },
+  csNoteSave: async () => { const chat = curChat(); chat.userNote = $('#cs-note').value; await saveChat(chat); toast('유저 노트를 저장했어요'); },
+  csNoteImport: () => { const ns = notes(); if (!ns.length) return toast('가져올 공용 노트가 없어요', true); const t = $('#cs-note'); t.value = (t.value ? t.value + '\n' : '') + ns.map(n => n.content).join('\n'); $('#cs-note-n').textContent = t.value.length; },
   infoSheet: () => A.memorySheet(),
   sendChoice: d => { const ch = charById(curChat().charId); const ta = $('#inp'); ta.value = sub(S.chips.list[+d.i], ch); S.chips = null; sendMessage(); },
   editMsg: d => { S.editMsg = d.id; renderMsgs(false); },
@@ -2310,8 +2450,17 @@ document.addEventListener('keydown', e => {
   if (e.target.id === 'inp' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); sendMessage(); }
 });
 document.addEventListener('toggle', e => { const el = e.target; if (el?.classList?.contains('ie-sec') && el.dataset.sec) S.params.ieOpen = el.open ? el.dataset.sec : (S.params.ieOpen === el.dataset.sec ? null : S.params.ieOpen); }, true);
+document.addEventListener('change', async e => {
+  const t = e.target; if (!t.closest?.('.cs')) return;
+  if (t.dataset.cs) return csSaveLook({ [t.dataset.cs]: t.type === 'checkbox' ? t.checked : t.value });
+  if (t.dataset.csCh) { const ch = csCh(); ch[t.dataset.csCh] = t.checked; await put('characters', ch); renderMsgs(false); return; }
+  if (t.dataset.csChat) { const chat = curChat(); chat[t.dataset.csChat] = t.checked; await saveChat(chat); renderChat($('#main')); S.cs.keepY = true; openCS(); if (chat.choiceMode && chat.messages.at(-1)?.role === 'assistant') suggestReplies(); return; }
+  if (t.hasAttribute('data-cs-color')) return A.csColor({ v: t.value });
+  if (t.id === 'cs-engine') { const h = $('#cs-eng-d'); if (h) h.textContent = ENGINES[t.value] || ''; }
+});
 document.addEventListener('change', e => { if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar(); });
 document.addEventListener('keydown', e => { if (e.target.id === 'ie-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); A.ieSend(); } });
+document.addEventListener('input', e => { if (e.target.id === 'cs-note') { const n = $('#cs-note-n'); if (n) n.textContent = e.target.value.length; } if (e.target.id === 'bm-memo') { const n = $('#bm-n'); if (n) n.textContent = e.target.value.length; } });
 document.addEventListener('input', e => {
   if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar();
   if (e.target.classList?.contains('iblk-ta')) {
