@@ -667,3 +667,23 @@ textarea{resize:vertical;min-height:80px}
 .ie-view.chatbg .ie-bub em,.ie-view.chatbg .ie-narr em{color:var(--act,var(--narr,inherit))}
 .ie-view.chatbg .ie-msg.me .ie-bub em{color:var(--u-act,var(--act,inherit))}
 .ie-view.chatbg.on-dark .ie-empty{color:#C9D8DC}
+
+/* 케이브덕에서 옮긴 것: 자동 응답 · 이어서 진행 · 재생성 프리셋 · 캐릭터 상태 */
+.autoc{display:flex;flex-direction:column;gap:4px;background:var(--mint-xl);border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%}
+.autoc-t{font-size:14px;line-height:1.6;color:var(--ink)}.autoc-a{display:flex;justify-content:flex-end;gap:2px}
+.cp-ic{width:34px;height:34px;border-radius:10px;background:var(--mint-xl);display:grid;place-items:center;font-size:17px;flex:none;margin-right:4px}
+.rg-ps{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.rg-p{border:1px solid var(--line);background:var(--field);color:var(--ink);border-radius:16px;padding:6px 11px;font-size:13px;cursor:pointer}.rg-p.on{border-color:var(--mint-d);background:var(--mint-xl);font-weight:700}
+.cst{background:var(--mint-xl);border-radius:12px;padding:0 12px;flex:none}
+.cst>summary{list-style:none;display:flex;align-items:center;gap:10px;padding:10px 0;cursor:pointer}.cst>summary::-webkit-details-marker{display:none}
+.cst>summary::after{content:'▾';color:var(--muted)}.cst[open]>summary::after{content:'▴'}
+.cst[open]{padding-bottom:10px}
+.cst-f{background:var(--field);border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:13.5px}
+.cst-f>label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:3px}
+.cst-f ul{margin:0;padding-left:18px}.cst-f li{margin:2px 0}
+.cst-tags{display:flex;flex-wrap:wrap;gap:4px}.cst-tags span{background:var(--mint-xl);border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-size:12px}
+.cst-rel{margin:4px 0 8px}.cst-rel b{font-size:14px}
+.cst-bar{display:grid;grid-template-columns:44px 1fr 38px;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);margin-top:3px}
+.cst-bar i{height:6px;border-radius:3px;background:var(--line);overflow:hidden;display:block}.cst-bar b{display:block;height:100%;border-radius:3px}.cst-bar em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.cst-sm{font-size:12px;margin-top:3px}.cst-sm span{color:var(--muted);margin-right:8px}
+.now-row{display:grid;grid-template-columns:1fr 1fr;gap:6px}

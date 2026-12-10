@@ -533,7 +533,7 @@ function renderChat(m) {
     </div>
     <div class="cbar">
       <button class="cpill" data-act="profilePick">${avatar(userObj(), 'xs')}${esc(userName())}</button>
-      <button class="cpill" data-act="toolsSheet">⚏ 도구${chat.choiceMode ? ' <span class="cdot"></span>' : ''}</button>
+      <button class="cpill" data-act="toolsSheet">⚏ 도구${chat.choiceMode ? ' <span class="cdot"></span>' : ''}</button><button class="cic" data-act="contSheet" aria-label="이어서 진행" title="이어서 진행">⏭</button><button class="cic" data-act="autoReply" aria-label="자동 응답" title="자동 응답 (내 대사 대신 쓰기)">✨</button>
       <span class="grow"></span>
       <button class="cic" data-act="chatSettings" aria-label="채팅 설정" title="채팅 설정">⚙</button>
       <button class="cic" data-act="infoSheet" aria-label="정보" title="정보 · 기억">ⓘ</button>
@@ -588,6 +588,10 @@ function renderChips() {
   const chat = curChat(); const ch = chat && charById(chat.charId);
   const inp = $('#inp')?.value || '';
   let html = '';
+  if (S.auto && !inp.startsWith('/')) {
+    el.innerHTML = S.auto.loading ? `<div class="autoc">${loading('대사를 떠올리는 중')}</div>` : `<div class="autoc"><div class="autoc-t">${fmt(sub(S.auto.text, ch))}</div><div class="autoc-a"><button class="ib" data-act="autoUse" aria-label="입력창에 넣고 고치기" title="고쳐서 보내기">✎</button><button class="ib" data-act="autoReply" aria-label="다시 쓰기" title="다시 쓰기">↻</button><button class="ib" data-act="autoSend" aria-label="바로 보내기" title="바로 보내기">➜</button><button class="ib" data-act="autoClose" aria-label="닫기">✕</button></div></div>`;
+    el.classList.add('on', 'col'); return;
+  }
   if (inp.startsWith('/') && !inp.includes(' ') && !inp.includes('\n')) {
     const q = inp.toLowerCase();
     const list = [...BUILTIN_CMDS, ...(ch?.shortcuts || []), ...shortcuts()].filter(s => s.cmd && s.cmd.toLowerCase().startsWith(q));
@@ -746,10 +750,34 @@ async function sendMessage() {
     text = ex.text;
     chat.messages.push({ id: uid(), role: 'user', swipes: [text], sel: 0, t: Date.now() }); ta.value = ''; ta.style.height = '';
   } else if (chat.messages.at(-1)?.role !== 'user') return;
-  S.chips = null;
+  S.chips = null; S.auto = null;
   const am = { id: uid(), role: 'assistant', swipes: [''], sel: 0, t: Date.now() };
   chat.messages.push(am); await saveChat(chat);
   await generate(chat, am);
+}
+// ⏭ 이어서 진행 (유저 입력 없이 다음 장면)
+const RG_PRESETS = [['기본', '↻', ''], ['캐릭터 설정 재확인', '👤', '캐릭터 설정(성격·말투·관계)을 다시 꼼꼼히 확인하고, 설정에서 벗어난 부분 없이 다시 써라.'], ['페르소나 재확인', '🙋', '{{user}}의 설정(이름·성별·외모·관계)을 다시 확인하고, 그와 어긋나는 묘사 없이 다시 써라.'], ['유저 노트 재확인', '📝', '유저노트에 적힌 지시를 하나하나 다시 확인하고 모두 지켜서 다시 써라.'], ['문체 재확인', '✍', '설정된 문체·시점·시제·응답 길이 규칙을 다시 확인하고 그대로 지켜서 다시 써라.']];
+const CONT_PRESETS = [['기본', '➡', '이전 대화 내용에 이어서 이야기 전개', ''], ['만남', '💞', '{{user}}와 캐릭터가 만나는 장면 연출', '{{user}}와 {{char}}가 마주치거나 다시 만나는 장면으로 이어간다.'], ['다음 날', '⏰', '시간을 다음 날로 점프', '시간을 다음 날로 건너뛰어 새 장면을 시작한다. 시간이 흘렀음을 묘사로 보여준다.'], ['일주일 뒤', '📅', '시간을 일주일 뒤로 점프', '시간을 일주일 뒤로 건너뛴다. 그동안 있었던 일을 짧게 암시한다.'], ['건너뛰기', '⏩', '지금 진행 중인 사건을 건너뛰어 진행', '현재 진행 중인 사건을 마무리된 것으로 넘기고 그다음 상황부터 이어간다.'], ['제3자 개입', '➕', '새로운 인물이 자연스럽게 등장', '새로운 인물(등장인물 목록에 있으면 그중에서)이 자연스럽게 끼어든다.'], ['해프닝', '❗', '가벼운 해프닝 발생', '분위기를 바꾸는 가벼운 해프닝이 일어난다.'], ['긴급상황', '🚨', '긴급하고 심각한 상황이나 사건 발생', '긴급하고 심각한 사건이 터져 긴장감이 높아진다.']];
+async function continueStory(direction) {
+  const chat = curChat(); if (!chat || S.gen) return;
+  if (chat.messages.at(-1)?.role === 'user') return sendMessage();
+  S.chips = null;
+  const am = { id: uid(), role: 'assistant', swipes: [''], sel: 0, t: Date.now(), cont: true };
+  chat.messages.push(am); await saveChat(chat);
+  await generate(chat, am, direction);
+}
+// ✨ 자동 응답: 유저 대사 초안 한 개
+async function autoReply() {
+  const chat = curChat(); if (!chat || S.gen || S.auto?.loading) return; const ch = charById(chat.charId);
+  S.auto = { loading: true }; renderChips();
+  try {
+    const p = buildPrompt(chat, chat.messages.length, true);
+    const out = await complete(p.system + sub('\n\n[지금 할 일]\n이야기를 이어 쓰지 말고, {{user}}의 다음 메시지 하나만 쓴다.', ch),
+      [...p.messages, { role: 'user', content: sub('(OOC: 지금 흐름에 어울리게 {{user}}가 보낼 다음 메시지 하나를 {{user}}의 입장에서 써줘. *행동*과 "대사"를 섞어 1~3문장. {{user}}의 설정과 말투를 따르고, 설명이나 따옴표 밖 군더더기 없이 메시지 본문만 출력.)', ch) }], 600);
+    const t = out.trim().replace(/^```\w*\n?|```$/g, '').trim(); if (!t) throw new Error('자동 응답을 만들지 못했어요');
+    S.auto = { text: t };
+  } catch (e) { S.auto = null; toast(e.message, true); }
+  renderChips();
 }
 async function regenerate(direction) {
   const chat = curChat(); const msg = chat?.messages.at(-1);
@@ -760,6 +788,7 @@ async function regenerate(direction) {
 async function generate(chat, msg, direction) {
   const idx = chat.messages.indexOf(msg);
   const prompt = buildPrompt(chat, idx);
+  if (msg.cont) prompt.messages.push({ role: 'user', content: sub('(OOC: {{user}}는 이번에 아무 말도 행동도 하지 않는다. {{user}}의 대사·행동을 지어내지 말고, 직전 장면에서 이야기를 자연스럽게 이어서 진행해줘.)', charById(chat.charId)) });
   if (direction?.trim()) prompt.system += `\n\n[이번 답변의 방향 — 반드시 반영]\n${sub(direction.trim(), charById(chat.charId))}`;
   if (chat.choiceMode) S.chips = null;
   const ctrl = new AbortController();
@@ -791,7 +820,7 @@ async function generate(chat, msg, direction) {
     if (S.view === 'chat' && S.params.chatId === chat.id) { renderMsgs(false); setSendBtn(); renderChips(); }
     if (out.trim() && lookOf(charById(chat.charId)).haptic !== false) try { navigator.vibrate?.(25); } catch { }
     renderSide();
-    maybeAutoSummarize(chat);
+    maybeAutoSummarize(chat); maybeCState(chat);
     if (chat.choiceMode && msg.swipes[msg.sel]?.trim() && curChat()?.id === chat.id) suggestReplies();
   }
 }
@@ -868,6 +897,8 @@ function buildPrompt(chat, uptoIdx, task = false) {
     sec('세계관 세부 설정 (로어북)', lore.map(e => e.content.trim()).join('\n\n')),
     sec('지금까지의 줄거리 요약', mem.summary),
     sec('현재 세계 상황 (이야기 진행으로 바뀐 것)', mem.world),
+    sec('현재 시점', mem.now && [mem.now.date && `날짜: ${mem.now.date}`, mem.now.time && `시각: ${mem.now.time}`, mem.now.place && `장소: ${mem.now.place}`].filter(Boolean).join('\n')),
+    mem.cstate?.on ? sec('인물별 현재 상태 (이 상태와 모순되지 않게 연기한다)', cstateText(mem.cstate)) : '',
     sec('이야기 속 주요 개체', (mem.entities || []).slice(-({ 낮음: 15, 보통: 40, 높음: 100 }[S.settings.memInject] || 40)).map(e => `- ${e.name}(${e.kind}): ${e.desc}`).join('\n')),
     sec('아직 풀리지 않은 떡밥 (억지로 말고, 흐름이 맞을 때 자연스럽게 회수하거나 키운다)', (mem.hooks || []).filter(h => !h.done).map(h => `- ${h.text}`).join('\n')),
     sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
@@ -1033,7 +1064,7 @@ async function summarize(chat, manual) {
   try {
     const chunk = chat.messages.slice(from, end).map(m => `${m.role === 'user' ? userName() : ch.name}: ${sub(m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch)}`).join('\n\n');
     const system = '너는 롤플레이 대화의 기록 담당자다. 이야기를 이어 쓰지 말고, 지시받은 JSON만 출력한다.';
-    const user = `[기존 줄거리 요약]\n${mem.summary || '(없음)'}\n\n[새로 추가된 대화]\n${chunk}\n\n위 내용을 반영해 다음 JSON 하나만 출력해:\n{"summary":"기존 요약과 새 대화를 합친 전체 줄거리 요약 (한국어, 중요한 관계 변화·약속·비밀·감정 위주, 15문장 이내)","events":[{"title":"새 대화에서 일어난 중요한 사건 (짧은 제목)","detail":"한두 문장 설명"}],"entities":[{"name":"새로 등장했거나 정보가 바뀐 인물·장소·물건·단체 이름","kind":"인물|장소|물건|단체|기타","desc":"이 이야기에서 알려진 내용 한두 문장"}],"hooks":["새 대화에서 생긴, 아직 풀리지 않은 떡밥·복선·약속 (한 문장)"],"resolved":[이번 대화에서 풀린 기존 떡밥 번호]}\nevents에는 새 대화에서 처음 일어난 사건만 0~5개, entities는 0~6개, hooks는 0~3개 넣어. {{char}}와 {{user}} 본인은 entities에 넣지 마.\n[기존 개체]\n${(mem.entities || []).map(e => `${e.name}(${e.kind}): ${e.desc}`).join('\n') || '(없음)'}\n[아직 안 풀린 떡밥]\n${(mem.hooks || []).filter(h => !h.done).map((h, i) => `${i + 1}. ${h.text}`).join('\n') || '(없음)'}`;
+    const user = `[기존 줄거리 요약]\n${mem.summary || '(없음)'}\n\n[새로 추가된 대화]\n${chunk}\n\n위 내용을 반영해 다음 JSON 하나만 출력해:\n{"summary":"기존 요약과 새 대화를 합친 전체 줄거리 요약. 이야기 속 날짜를 알 수 있으면 [YYYY-MM-DD~MM-DD] 같은 기간 머리말로 구간을 나누고, 각 구간은 '사건 → 사건 → 사건' 형식으로 이어 쓴다. 날짜를 모르면 [초반]·[중반] 같은 머리말을 쓴다. 중요한 관계 변화·약속·비밀·감정 위주, 전체 20문장 이내","now":{"date":"이야기 속 현재 날짜 (모르면 빈칸)","time":"현재 시각 (모르면 빈칸)","place":"현재 장소 (모르면 빈칸)"},"events":[{"title":"새 대화에서 일어난 중요한 사건 (짧은 제목)","detail":"한두 문장 설명"}],"entities":[{"name":"새로 등장했거나 정보가 바뀐 인물·장소·물건·단체 이름","kind":"인물|장소|물건|단체|기타","desc":"이 이야기에서 알려진 내용 한두 문장"}],"hooks":["새 대화에서 생긴, 아직 풀리지 않은 떡밥·복선·약속 (한 문장)"],"resolved":[이번 대화에서 풀린 기존 떡밥 번호]}\nevents에는 새 대화에서 처음 일어난 사건만 0~5개, entities는 0~6개, hooks는 0~3개 넣어. {{char}}와 {{user}} 본인은 entities에 넣지 마.\n[기존 개체]\n${(mem.entities || []).map(e => `${e.name}(${e.kind}): ${e.desc}`).join('\n') || '(없음)'}\n[아직 안 풀린 떡밥]\n${(mem.hooks || []).filter(h => !h.done).map((h, i) => `${i + 1}. ${h.text}`).join('\n') || '(없음)'}`;
     const j = parseJSONLoose(await complete(system, [{ role: 'user', content: user }], 2000));
     if (j.summary) mem.summary = String(j.summary).trim();
     for (const e of (j.events || [])) if (e?.title) mem.events.push({ id: uid(), title: String(e.title), detail: String(e.detail || ''), at: end, t: Date.now() });
@@ -1047,6 +1078,7 @@ async function summarize(chat, manual) {
 }
 
 function mergeMem(mem, j, at) {
+  if (j.now && typeof j.now === 'object') { mem.now ||= {}; for (const k of ['date', 'time', 'place']) if (String(j.now[k] || '').trim()) mem.now[k] = String(j.now[k]).trim(); }
   mem.entities ||= []; mem.hooks ||= [];
   const open = mem.hooks.filter(h => !h.done);
   for (const n of (Array.isArray(j.resolved) ? j.resolved : [])) { const h = open[(+n) - 1]; if (h) { h.done = true; h.doneAt = at; } }
@@ -1058,8 +1090,30 @@ function mergeMem(mem, j, at) {
   for (const h of (Array.isArray(j.hooks) ? j.hooks : [])) { const t = String(h?.text || h || '').trim(); if (t && !mem.hooks.some(x => x.text === t)) mem.hooks.push({ id: uid(), text: t, done: false, at, t: Date.now() }); }
 }
 
+// ================= 캐릭터 상태 (케이브덕식: 호칭·감정·소지품·관계·계획·목표) =================
+function cstateText(cs) {
+  return Object.values(cs.chars || {}).map(c => [`■ ${c.name}`, c.nick && `- 부르는 호칭: ${c.nick}`, c.mood && `- 감정: ${c.mood}`, c.items?.length && `- 소지품: ${c.items.join(', ')}`,
+    ...(c.rels || []).map(r => `- ${r.name}와의 관계(${r.type || '관계'}): 신뢰도 ${r.trust ?? '?'}%, 친밀도 ${r.intimacy ?? '?'}%${r.feeling ? `, 감정 ${r.feeling}` : ''}`),
+    c.plans?.length && `- 계획: ${c.plans.join(' / ')}`, c.goal && `- 목표: ${c.goal}`].filter(Boolean).join('\n')).join('\n');
+}
+async function updateCState(chat, manual) {
+  const key = 'cs' + chat.id; if (S.busy[key]) return; S.busy[key] = true; const ch = charById(chat.charId), mem = memOf(chat); mem.cstate ||= { on: false, chars: {} };
+  if (manual && $('.sheet .inf')) infRe();
+  try {
+    const recent = chat.messages.slice(-24).map(m => `${m.role === 'user' ? userName() : m.kind === 'narr' ? '(지문)' : ch.name}: ${sub(m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch)}`).join('\n\n');
+    const names = [ch.name, ...(ch.cast || []).map(c => c.name).filter(Boolean)];
+    const out = await complete('너는 롤플레이 대화의 인물 상태 기록 담당자다. 이야기를 이어 쓰지 말고, 지시받은 JSON만 출력한다.', [{ role: 'user', content: `[인물 설정]\n${ch.name}: ${(ch.description || '').slice(0, 800)}\n${(ch.cast || []).map(c => `${c.name}: ${(c.desc || '').slice(0, 200)}`).join('\n')}\n{{user}}(=${userName()}): ${(chat.userProfile?.desc || persona()?.desc || '').slice(0, 400)}\n\n[기존 상태]\n${cstateText(mem.cstate) || '(없음)'}\n\n[최근 대화]\n${recent}\n\n최근 대화까지 반영한 인물별 현재 상태를 다음 JSON 하나로만 출력해. 대상: ${names.join(', ')} 중 지금까지 등장한 인물, 그리고 ${userName()}.\n{"chars":[{"name":"이름","nick":"이 인물이 상대(주로 ${userName()})를 부르는 호칭","mood":"지금 감정 한두 단어","items":["지금 지니고 있는 물건"],"rels":[{"name":"상대 이름","type":"연인/친구/지인 등","trust":0~100 숫자,"intimacy":0~100 숫자,"feeling":"상대에 대한 감정 한 단어"}],"plans":["앞으로 하려는 일"],"goal":"장기 목표 한 문장"}]}\n기존 상태가 있으면 바뀐 부분만 고치고 나머지는 유지해. 대화에 근거가 없는 내용은 지어내지 말고 빈칸으로 둬.` }].map(m => ({ ...m, content: sub(m.content, ch) })), 2500);
+    const j = parseJSONLoose(out);
+    for (const c of (Array.isArray(j.chars) ? j.chars : [])) { if (!c?.name) continue; const n = String(c.name).trim();
+      mem.cstate.chars[n] = { name: n, nick: String(c.nick || ''), mood: String(c.mood || ''), items: phArr(c.items).map(String).filter(Boolean), rels: phArr(c.rels).filter(r => r?.name).map(r => ({ name: String(r.name), type: String(r.type || ''), trust: Math.max(0, Math.min(100, +r.trust || 0)), intimacy: Math.max(0, Math.min(100, +r.intimacy || 0)), feeling: String(r.feeling || '') })), plans: phArr(c.plans).map(String).filter(Boolean), goal: String(c.goal || ''), t: Date.now() }; }
+    mem.cstate.at = chat.messages.length; await saveChat(chat); if (manual) toast('캐릭터 상태를 갱신했어요');
+  } catch (e) { if (manual) toast('상태 갱신 실패: ' + e.message, true); }
+  finally { delete S.busy[key]; if ($('.sheet .inf')) infRe(); }
+}
+function maybeCState(chat) { const cs = chat.memory?.cstate; if (cs?.on && chat.messages.length - (cs.at || 0) >= 6) updateCState(chat, false); }
+
 // ================= ⓘ 정보 시트 (월드 · 개체 · 사건 · 떡밥 · 요약 · 미디어) =================
-const INF_TABS = [['world', '월드', '🌐'], ['ent', '개체', '👥'], ['ev', '사건', '🕒'], ['hook', '떡밥', '🔖'], ['sum', '요약', '📄'], ['media', '미디어', '🖼']];
+const INF_TABS = [['world', '월드', '🌐'], ['state', '상태', '💗'], ['ent', '개체', '👥'], ['ev', '사건', '🕒'], ['hook', '떡밥', '🔖'], ['sum', '요약', '📄'], ['media', '미디어', '🖼']];
 const memOf = chat => { const m = chat.memory || (chat.memory = { summary: '', events: [], upto: 0 }); m.entities ||= []; m.hooks ||= []; m.events ||= []; return m; };
 const infEmpty = (ic, t, act) => `<div class="inf-empty"><div class="ie-ic">${ic}</div><b>${t}</b><span>채팅을 진행하면 자동으로 채워져요</span>${act ? `<button class="btn sm sub" data-act="infAnalyze">지금 대화 분석하기</button>` : ''}</div>`;
 function mediaOf(chat, ch) {
@@ -1080,6 +1134,16 @@ function infBody() {
       <textarea id="inf-world" rows="6" maxlength="3000" placeholder="아직 기록이 없어요">${escT(mem.world || '')}</textarea>
       <div class="row"><span class="grow"></span><button class="btn sm" data-act="infWorldSave">✓ 저장</button></div></div>
       ${!w && !ch.world?.trim() && !mem.world ? '<p class="hint" style="text-align:center">캐릭터에 연결된 세계관이 없어요.</p>' : ''}`; }
+  if (tab === 'state') { const cs = mem.cstate || { on: false, chars: {} }, list = Object.values(cs.chars || {}), busy = S.busy['cs' + chat.id];
+    const bar = (n, v, c) => `<div class="cst-bar"><span>${n}</span><i><b style="width:${v}%;background:${c}"></b></i><em>${v}%</em></div>`;
+    return `<div class="cs-card"><label class="cs-row sw-row"><span>캐릭터 상태 사용<small>켜면 AI가 인물별 상태를 참고하고, 답변 6개마다 자동으로 갱신해요</small></span><input type="checkbox" data-act="cstOn" ${cs.on ? 'checked' : ''}></label>
+      <button class="btn sub sm" data-act="cstNow" ${busy ? 'disabled' : ''}>${busy ? '갱신하는 중…' : '↻ 지금 대화로 갱신'}</button></div>
+      ${list.length ? list.map(c => `<details class="cst" ${S.inf.open === c.name ? 'open' : ''}><summary data-act="cstToggle" data-v="${esc(c.name)}">${avatar(phWho(ch, c.name), 'sm')}<b class="grow">${esc(c.name)}</b><span class="muted">${esc(c.mood || '')}</span></summary>
+        ${c.nick ? `<div class="cst-f"><label>호칭</label><div>${esc(c.nick)}</div></div>` : ''}${c.mood ? `<div class="cst-f"><label>감정</label><div>${esc(c.mood)}</div></div>` : ''}
+        ${c.items?.length ? `<div class="cst-f"><label>소지품</label><div class="cst-tags">${c.items.map(x => `<span>${esc(x)}</span>`).join('')}</div></div>` : ''}
+        ${c.rels?.length ? `<div class="cst-f"><label>관계</label>${c.rels.map(r => `<div class="cst-rel"><b>${esc(r.name)}</b> <span class="muted">${esc(r.type)}</span>${bar('신뢰도', r.trust, '#4A8CF0')}${bar('친밀도', r.intimacy, '#E0508C')}${r.feeling ? `<div class="cst-sm"><span>감정</span>${esc(r.feeling)}</div>` : ''}</div>`).join('')}</div>` : ''}
+        ${c.plans?.length ? `<div class="cst-f"><label>계획</label><ul>${c.plans.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${c.goal ? `<div class="cst-f"><label>목표</label><div>${esc(c.goal)}</div></div>` : ''}
+        <div class="row" style="justify-content:flex-end"><button class="btn sm ghost" data-act="cstEdit" data-v="${esc(c.name)}">✎ 고치기</button><button class="btn sm ghost" data-act="cstDel" data-v="${esc(c.name)}">삭제</button></div></details>`).join('') : infEmpty('💗', '아직 기록된 캐릭터 상태가 없어요', 0)}`; }
   if (tab === 'ent') { if (!mem.entities.length) return infEmpty('🐹', '아직 등장 개체가 없어요', 1);
     const kinds = [...new Set(mem.entities.map(e => e.kind || '기타'))];
     return kinds.map(k => `<div class="inf-sec">${esc(k)} <span class="muted">${mem.entities.filter(e => (e.kind || '기타') === k).length}</span></div>${mem.entities.filter(e => (e.kind || '기타') === k).map(e => `<button class="inf-item" data-act="infEnt" data-id="${e.id}"><span class="inf-av">${esc([...e.name][0] || '?')}</span><span class="grow"><b>${esc(e.name)}</b><small>${esc(e.desc)}</small></span></button>`).join('')}`).join(''); }
@@ -1092,7 +1156,9 @@ function infBody() {
     const row = h => `<div class="inf-item hook ${h.done ? 'done' : ''}"><button class="hk" data-act="infHook" data-id="${h.id}" aria-label="${h.done ? '다시 열기' : '풀림으로 표시'}">${h.done ? '✓' : ''}</button><span class="grow">${esc(h.text)}</span><button class="ib" data-act="infHookDel" data-id="${h.id}" aria-label="떡밥 삭제">✕</button></div>`;
     return `<div class="inf-sec">안 풀린 떡밥 <span class="muted">${open.length}</span></div>${open.map(row).join('') || '<p class="hint">모두 풀렸어요.</p>'}${done.length ? `<div class="inf-sec">풀린 떡밥 <span class="muted">${done.length}</span></div>${done.map(row).join('')}` : ''}<p class="hint">안 풀린 떡밥은 AI에게 전달돼 이야기 속에서 자연스럽게 회수하도록 해요.</p>`; }
   if (tab === 'sum') { const left = chat.messages.length - (mem.upto || 0);
-    return `<div class="cs-card"><div class="cs-sec">줄거리 요약</div><p class="hint" style="margin:0">요약된 메시지 ${mem.upto || 0}개 · 아직 요약 안 된 메시지 ${left}개${S.settings.autoMemory ? '' : ' · 자동 요약 꺼짐'}</p>
+    const nw = mem.now || {};
+    return `<div class="cs-card"><div class="cs-sec">현재 시점</div><div class="now-row"><input id="now-d" type="text" placeholder="📅 날짜" value="${esc(nw.date || '')}" aria-label="이야기 속 날짜"><input id="now-t" type="text" placeholder="🕒 시각" value="${esc(nw.time || '')}" aria-label="시각"></div><input id="now-p" type="text" placeholder="📍 장소" value="${esc(nw.place || '')}" aria-label="장소"><p class="hint" style="margin:0">요약할 때 자동으로 채워지고, AI가 지금 시점으로 참고해요.</p></div>
+      <div class="cs-card"><div class="cs-sec">줄거리 요약</div><p class="hint" style="margin:0">요약된 메시지 ${mem.upto || 0}개 · 아직 요약 안 된 메시지 ${left}개${S.settings.autoMemory ? '' : ' · 자동 요약 꺼짐'}</p>
       <textarea id="memSum" rows="12" placeholder="아직 요약이 없어요">${escT(mem.summary)}</textarea>
       <div class="row"><button class="btn sub grow" data-act="sumNow">${S.busy['sum' + chat.id] ? '요약하는 중…' : '지금 요약하기'}</button><button class="btn grow" data-act="infSumSave">✓ 저장</button></div></div>`; }
   const md = mediaOf(chat, ch);
@@ -1286,6 +1352,7 @@ function csBody() {
   return `<div class="cs-card"><div class="cs-sec">이 대화의 유저 노트</div><p class="hint" style="margin-top:0">이 대화에서만 AI가 꼭 지킬 설정·요청을 적어요. (모든 대화에 쓰는 노트는 아래 ‘공용 노트’)</p>
     <textarea id="cs-note" rows="10" maxlength="5000" placeholder="예: 리리는 레오의 연인이다. 둘은 동거 중이다.">${escT(chat.userNote || '')}</textarea>
     <div class="row" style="margin-top:6px"><span class="muted" style="font-size:12px"><span id="cs-note-n">${(chat.userNote || '').length}</span> / 5000</span><span class="grow"></span><button class="btn sm ghost" data-act="csNoteImport">가져오기</button><button class="btn sm" data-act="csNoteSave">✓ 저장</button></div></div>
+    <div class="cs-card"><div class="cs-sec">내 메모</div><p class="hint" style="margin-top:0">나만 보는 메모예요. AI에게는 보내지 않아요.</p><textarea id="cs-memo" rows="4" maxlength="5000" placeholder="예: 다음엔 바닷가 데이트 장면 해 보기">${escT(chat.privMemo || '')}</textarea><div class="row" style="margin-top:6px"><span class="grow"></span><button class="btn sm" data-act="csMemoSave">✓ 저장</button></div></div>
     <div class="cs-card"><div class="cs-sec">공용 노트 (모든 대화)</div>${notes().map(n => `<label class="switch note-row"><input type="checkbox" data-act="toggleNote" data-id="${n.id}" ${n.on ? 'checked' : ''}> <span><b>${esc(n.title)}</b><br><span class="muted">${esc(n.content)}</span></span></label>`).join('') || '<p class="hint">공용 노트가 없어요.</p>'}
     <button class="btn ghost" style="width:100%;margin-top:6px" data-act="gotoNotes">공용 노트 · 단축어 편집</button></div>`;
 }
@@ -2186,8 +2253,19 @@ const A = {
     const t = sub(bodyOf(msg.swipes[msg.sel]), ch);
     sheet('텍스트 선택', `<div class="tk-wrap"><div class="selbox">${escT(t)}</div><p class="hint">원하는 부분을 길게 눌러 선택해 복사하세요.</p><button class="btn" style="width:100%" data-act="copyMsg" data-id="${d.id}">전체 복사</button></div>`, 'wide');
   },
+  contSheet: () => { const ch = charById(curChat().charId);
+    sheet('이어서 진행', `<p class="hint pad" style="margin:0 0 4px">내가 말하지 않아도 이야기를 다음으로 진행해요. AI가 흐름에 안 맞는다고 판단하면 반영되지 않을 수 있어요.</p><div class="list">${CONT_PRESETS.map(([n, ic, d], i) => `<button class="item" data-act="contGo" data-i="${i}"><span class="cp-ic">${ic}</span><div class="tx"><div class="t">${n}</div><div class="s">${esc(sub(d, ch))}</div></div></button>`).join('')}
+      <div class="item" style="flex-direction:column;align-items:stretch;gap:6px"><div class="t">직접 입력</div><div class="row" style="flex-wrap:nowrap"><input type="text" id="cont-own" placeholder="예: 갑자기 비가 쏟아진다"><button class="btn sm" data-act="contOwn">진행</button></div></div></div>`); },
+  contGo: d => { closeSheet(); continueStory(CONT_PRESETS[+d.i][3]); },
+  contOwn: () => { const v = $('#cont-own').value.trim(); closeSheet(); continueStory(v); },
+  contNow: () => continueStory(''),
+  autoReply: () => autoReply(),
+  autoUse: () => { const t = $('#inp'); t.value = S.auto.text; S.auto = null; renderChips(); t.focus(); t.dispatchEvent(new Event('input', { bubbles: true })); },
+  autoSend: () => { const t = $('#inp'); t.value = S.auto.text; S.auto = null; renderChips(); sendMessage(); },
+  autoClose: () => { S.auto = null; renderChips(); },
+  rgPreset: d => { const t = $('#rg-dir'); t.value = RG_PRESETS[+d.i][2]; $$('.rg-p').forEach(b => b.classList.toggle('on', b.dataset.i === d.i)); },
   regenSheet: () => {
-    sheet('재생성', `<div class="tk-wrap"><textarea id="rg-dir" rows="3" placeholder="원하는 방향이 있으면 적어 주세요 (비워도 돼요)"></textarea>
+    sheet('재생성', `<div class="tk-wrap"><div class="rg-ps">${RG_PRESETS.map(([n, ic], i) => `<button class="rg-p" data-act="rgPreset" data-i="${i}">${ic} ${n}</button>`).join('')}</div><textarea id="rg-dir" rows="3" placeholder="원하는 방향이 있으면 적어 주세요 (비워도 돼요)"></textarea>
       <div class="row" style="margin-top:10px"><button class="btn grow" data-act="regenGo">재생성</button><button class="btn ghost" data-act="rgStar" aria-label="별표 넣기">✳</button></div></div>`);
     setTimeout(() => $('#rg-dir')?.focus(), 50);
   },
@@ -2243,13 +2321,29 @@ const A = {
   csPersona: async d => { const chat = curChat(); chat.userProfile = null; await saveChat(chat); S.settings.activePersona = d.id; await saveSettings(); S.ctxUser = null; renderChat($('#main')); S.cs.keepY = true; openCS(); },
   csNoteSave: async () => { const chat = curChat(); chat.userNote = $('#cs-note').value; await saveChat(chat); toast('유저 노트를 저장했어요'); },
   csNoteImport: () => { const ns = notes(); if (!ns.length) return toast('가져올 공용 노트가 없어요', true); const t = $('#cs-note'); t.value = (t.value ? t.value + '\n' : '') + ns.map(n => n.content).join('\n'); $('#cs-note-n').textContent = t.value.length; },
+  cstOn: async () => { const chat = curChat(), mem = memOf(chat); mem.cstate ||= { on: false, chars: {} }; mem.cstate.on = !mem.cstate.on; await saveChat(chat); if (mem.cstate.on && !Object.keys(mem.cstate.chars).length && chat.messages.length) updateCState(chat, true); else infRe(); },
+  cstNow: () => updateCState(curChat(), true),
+  cstToggle: (d, el) => { const dt = el.parentNode; dt.open = !dt.open; S.inf.open = dt.open ? d.v : null; },
+  cstDel: async d => { if (!confirm(`${d.v}의 상태 기록을 지울까요?`)) return; const chat = curChat(); delete memOf(chat).cstate.chars[d.v]; await saveChat(chat); infRe(); },
+  cstEdit: d => { const c = memOf(curChat()).cstate.chars[d.v]; S.inf.open = d.v;
+    sheet(`${c.name} 상태 고치기`, `<div class="pad"><div class="field"><label for="ce-nick">호칭</label><input id="ce-nick" value="${esc(c.nick)}"></div><div class="field"><label for="ce-mood">감정</label><input id="ce-mood" value="${esc(c.mood)}"></div>
+      <div class="field"><label for="ce-items">소지품 (쉼표로 구분)</label><input id="ce-items" value="${esc((c.items || []).join(', '))}"></div>
+      <div class="field"><label for="ce-rels">관계 (한 줄에 하나: 이름 | 관계 | 신뢰도 | 친밀도 | 감정)</label><textarea id="ce-rels" rows="3">${escT((c.rels || []).map(r => [r.name, r.type, r.trust, r.intimacy, r.feeling].join(' | ')).join('\n'))}</textarea></div>
+      <div class="field"><label for="ce-plans">계획 (한 줄에 하나)</label><textarea id="ce-plans" rows="3">${escT((c.plans || []).join('\n'))}</textarea></div>
+      <div class="field"><label for="ce-goal">목표</label><input id="ce-goal" value="${esc(c.goal)}"></div>
+      <div class="row"><span class="grow"></span><button class="btn ghost" data-act="infBack">취소</button><button class="btn" data-act="cstSave" data-v="${esc(c.name)}">저장</button></div></div>`); },
+  cstSave: async d => { const chat = curChat(), c = memOf(chat).cstate.chars[d.v];
+    Object.assign(c, { nick: $('#ce-nick').value.trim(), mood: $('#ce-mood').value.trim(), items: $('#ce-items').value.split(',').map(x => x.trim()).filter(Boolean), goal: $('#ce-goal').value.trim(), plans: $('#ce-plans').value.split('\n').map(x => x.trim()).filter(Boolean),
+      rels: $('#ce-rels').value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a[0]).map(([name, type, trust, intimacy, feeling]) => ({ name, type: type || '', trust: Math.max(0, Math.min(100, +trust || 0)), intimacy: Math.max(0, Math.min(100, +intimacy || 0)), feeling: feeling || '' })) });
+    await saveChat(chat); S.inf.tab = 'state'; closeSheet(); openInfo(); toast('상태를 고쳤어요'); },
+  csMemoSave: async () => { const chat = curChat(); chat.privMemo = $('#cs-memo').value; await saveChat(chat); toast('메모를 저장했어요'); },
   infoSheet: () => { S.inf = { tab: 'world' }; openInfo(); },
   infBack: () => { closeSheet(); openInfo(); },
   infTab: d => { S.inf.tab = d.v; openInfo(); },
   infEvSeg: d => { S.inf.ev = d.v; openInfo(); },
   infAnalyze: async () => { const chat = curChat(); if (!chat.messages.length) return toast('분석할 대화가 없어요', true); memOf(chat).upto = Math.min(memOf(chat).upto || 0, chat.messages.length - 1); await summarize(chat, true); openInfo(); },
   infWorldSave: async () => { const chat = curChat(); memOf(chat).world = $('#inf-world').value; await saveChat(chat); toast('세계 상황을 저장했어요'); },
-  infSumSave: async () => { const chat = curChat(); memOf(chat).summary = $('#memSum').value; await saveChat(chat); toast('요약을 저장했어요'); },
+  infSumSave: async () => { const chat = curChat(); const mm = memOf(chat); mm.now = { date: $('#now-d').value.trim(), time: $('#now-t').value.trim(), place: $('#now-p').value.trim() }; mm.summary = $('#memSum').value; await saveChat(chat); toast('요약을 저장했어요'); },
   infEnt: d => { const mem = memOf(curChat()), e = mem.entities.find(x => x.id === d.id); entEdit(e); },
   infEntAdd: () => entEdit(null),
   infEntSave: async d => { const chat = curChat(), mem = memOf(chat), name = $('#ent-n').value.trim(); if (!name) return toast('이름을 적어 주세요', true);
@@ -2661,6 +2755,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('toggle', e => { const el = e.target; if (el?.classList?.contains('ie-sec') && el.dataset.sec) S.params.ieOpen = el.open ? el.dataset.sec : (S.params.ieOpen === el.dataset.sec ? null : S.params.ieOpen); }, true);
 document.addEventListener('change', async e => {
   const t = e.target; if (!t.closest?.('.cs')) return;
+  if (t.dataset.act === 'cstOn') return A.cstOn();
   if (t.dataset.cs) return csSaveLook({ [t.dataset.cs]: t.type === 'checkbox' ? t.checked : t.value });
   if (t.dataset.csCh) { const ch = csCh(); ch[t.dataset.csCh] = t.checked; await put('characters', ch); renderMsgs(false); return; }
   if (t.dataset.csChat) { const chat = curChat(); chat[t.dataset.csChat] = t.checked; await saveChat(chat); renderChat($('#main')); S.cs.keepY = true; openCS(); if (chat.choiceMode && chat.messages.at(-1)?.role === 'assistant') suggestReplies(); return; }
