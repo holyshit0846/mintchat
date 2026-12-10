@@ -325,3 +325,14 @@ textarea{resize:vertical;min-height:80px}
 .imggrid.pick{grid-template-columns:repeat(3,1fr)}.imggrid.pick .imgitem{border:0;background:none;padding:0;cursor:pointer;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 .m.narr{justify-content:center}.m.narr .body{max-width:min(92%,680px);margin:0 auto;align-items:center}
 .m.narr .bub{text-align:center;background:var(--narr-bg,rgba(127,140,150,.12));border-color:transparent;color:var(--ink);border-radius:16px}
+
+/* 작성 토큰 */
+.tokbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;border:0;border-bottom:1px solid var(--line);background:var(--card);padding:8px 16px;font-size:13px;color:var(--ink);text-align:left;cursor:pointer;flex:none}
+.tokbar b{font-variant-numeric:tabular-nums}.tokbar .tk-i{margin-left:auto}
+.tk-meter{display:block;width:100%;height:5px;border-radius:9px;background:var(--line);overflow:hidden;margin-bottom:2px}.tk-meter i{display:block;height:100%;background:var(--mint)}
+.tokbar.over .tk-meter i{background:#ef5a4c}.tk-over{border:1px solid #ef5a4c;color:#ef5a4c;border-radius:7px;padding:0 6px;font-size:12px}
+.tk-table{display:flex;flex-direction:column}.tk-row{display:flex;justify-content:space-between;gap:12px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:14px}
+.tk-row b{font-variant-numeric:tabular-nums;white-space:nowrap}.tk-row.tot{font-weight:600}.tk-row .muted{font-size:12px;font-weight:400}
+
+.tk-sub{font-size:12px;color:var(--muted);font-weight:600;padding:14px 2px 2px}
+.tk-wrap{padding:0 16px 16px}

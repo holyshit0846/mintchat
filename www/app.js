@@ -999,6 +999,53 @@ function statusPreview(ch) {
   if (cfg.chars.length) secs.push({ title: ch.name || '캐릭터', rows: cfg.chars.map(f => [f.name, v(f)]) });
   return secs.length ? statusHTML(secs, ch) : '<div class="muted">항목을 추가하면 미리보기가 보여요.</div>';
 }
+// ---------- 작성 토큰 추정 ----------
+// 한글·한자·가나는 글자당 1, 영문·숫자는 4글자당 1, 기호는 1개당 1로 셈 (모델마다 실제 값은 다름)
+function estTokens(t) {
+  t = String(t || ''); if (!t) return 0;
+  const cjk = (t.match(/[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g) || []).length;
+  const words = (t.match(/[A-Za-z0-9]+/g) || []).reduce((n, w) => n + Math.ceil(w.length / 4), 0);
+  const sym = (t.match(/[^\sA-Za-z0-9\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/g) || []).length;
+  return cjk + words + sym;
+}
+function charTokens(d) {
+  const T = estTokens, sum = a => a.reduce((n, x) => n + x, 0);
+  const loreTok = e => T(e.title) + T(e.keys) + T(e.content);
+  const world = worldById(d.worldId);
+  const books = S.lores.filter(b => b.global || (d.loreIds || []).includes(b.id));
+  const constOf = (list, all) => (list || []).filter(e => e.enabled !== false && (all || e.constant));
+  const keyOf = (list, all) => (list || []).filter(e => e.enabled !== false && !(all || e.constant));
+  const introT = (d.intros || []).map(it => T(it.title) + T(it.situation) + sum((it.blocks || []).map(b => T(b.text))) + (!(it.blocks || []).length ? T(it.mes) : 0));
+  const rows = [
+    ['기본 설정', sum([...CHAR_FIELDS, ...CHAR_FIELDS2].filter(([k]) => k !== 'tagline').map(([k]) => T(d[k]))), true],
+    ['인트로' + ((d.intros || []).length > 1 ? ` ${d.intros.length}개` : ''), sum(introT), false, introT.length ? Math.max(...introT) : 0],
+    ['시작 선택지', T(d.startChoices), false],
+    ['로어북 항상 포함', sum(constOf(d.lore, d.loreAllConst).map(loreTok)), true],
+    ['로어북 키워드 항목', sum(keyOf(d.lore, d.loreAllConst).map(loreTok)), false],
+    ['등장인물', sum((d.cast || []).map(c => T(c.name) + T(c.desc))), true],
+    ['유저 프로필', sum((d.userProfiles || []).map(c => T(c.name) + T(c.desc))), false],
+    ['노트', sum((d.notes || []).filter(n => n.on !== false).map(n => T(n.title) + T(n.content))), true],
+    ['상태창', d.statusOn ? sum([...(d.statusCfg?.bg || []), ...(d.statusCfg?.chars || [])].map(f => T(f.name) + T(f.init))) + 40 : 0, true],
+  ];
+  const own = rows.length; // 여기까지가 이 캐릭터에 직접 쓴 내용
+  rows.push(
+    ['세계관' + (world ? ` (${world.name})` : '') + ' 설명·항상 포함', world ? T(world.desc) + sum(constOf(world.lore, world.loreAllConst).map(loreTok)) : 0, true, 0, true],
+    ['세계관 키워드 항목', world ? sum(keyOf(world.lore, world.loreAllConst).map(loreTok)) : 0, false, 0, true],
+    ['공유 로어북 항상 포함', sum(books.map(b => sum(constOf(b.entries, b.allConstant).map(loreTok)))), true, 0, true],
+    ['공유 로어북 키워드 항목', sum(books.map(b => sum(keyOf(b.entries, b.allConstant).map(loreTok)))), false, 0, true],
+  );
+  const total = sum(rows.filter(r => !r[4]).map(r => r[1]));
+  const fixed = sum(rows.filter(r => r[2]).map(r => r[1])) + (rows[1][3] || 0);
+  return { rows, total, fixed };
+}
+const fmtN = n => n.toLocaleString('ko-KR');
+function tokbarHTML(d) {
+  const { total, fixed } = charTokens(d), lim = S.settings.tokenLimit || 0, over = lim && fixed > lim;
+  const pct = lim ? Math.min(100, Math.round(fixed / lim * 100)) : 0;
+  return `<button class="tokbar ${over ? 'over' : ''}" id="tokbar" data-act="tokInfo">${lim ? `<span class="tk-meter"><i style="width:${pct}%"></i></span>` : ''}<span>작성 토큰 약 <b>${fmtN(total)}</b></span><span class="muted">· 매 요청 고정 약 ${fmtN(fixed)}${lim ? ` / ${fmtN(lim)}` : ''}</span>${over ? '<span class="tk-over">초과</span>' : ''}<span class="muted tk-i">ⓘ</span></button>`;
+}
+let _tokT;
+function refreshTokbar() { clearTimeout(_tokT); _tokT = setTimeout(() => { const el = $('#tokbar'); if (!el || !S.params.draft) return; readCharForm(); el.outerHTML = tokbarHTML(S.params.draft); }, 350); }
 VIEWS.char = m => {
   const isNew = !S.params.id; const ch = isNew ? (S.params.draft || (S.params.draft = { name: '' })) : (S.params.draft || (S.params.draft = clone(charById(S.params.id) || {})));
   if (!isNew && !charById(S.params.id)) { navBack(); return; }
@@ -1015,6 +1062,7 @@ VIEWS.char = m => {
   const badge = n => n ? ` <span class="cnt">${n}</span>` : '';
   m.innerHTML = `${bar(isNew ? '새 캐릭터' : '캐릭터 수정', `<button class="btn sm" data-act="saveChar">저장</button>`)}
   <div class="tabs">${CHAR_TABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-act="charTab" data-v="${t}">${t}${t === '로어북' ? badge(ch.lore.length) : t === '노트' ? badge(ch.notes.length + ch.shortcuts.length) : t === '상태창' && ch.statusOn ? ' <span class="cnt">ON</span>' : ''}</button>`).join('')}</div>
+  ${tokbarHTML(ch)}
   <div class="scroll" id="charScroll"><div class="form-wrap pad">
   ${pane('정보', `
     <div class="hero"><div id="avPrev">${avatar({ name: ch.name, avatar: ch.avatar }, 'lg')}</div>
@@ -1777,6 +1825,19 @@ const A = {
   cnDel: d => { readCharForm(); S.params.draft.notes = S.params.draft.notes.filter(n => n.id !== d.id); renderMain(); },
   respReset: async () => { const chat = curChat(); delete chat.resp; await saveChat(chat); closeSheet(); toast('캐릭터 기본 스타일로 돌아갔어요'); },
   addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '', blocks: [{ id: uid(), type: 'char', text: '' }] }); renderMain(); },
+  tokInfo: () => {
+    readCharForm(); const { rows, total, fixed } = charTokens(S.params.draft); const lim = S.settings.tokenLimit || 0;
+    const line = ([n, v, f, mx]) => `<div class="tk-row"><span>${esc(n)}${f ? '' : ' <span class="muted">(그때그때)</span>'}${mx && mx !== v ? `<br><span class="muted">가장 긴 인트로 ${fmtN(mx)}</span>` : ''}</span><b>${fmtN(v)}</b></div>`;
+    const ext = rows.filter(r => r[4] && r[1]);
+    sheet('작성 토큰 (추정)', `<div class="tk-wrap"><div class="tk-table">${rows.filter(r => !r[4] && r[1]).map(line).join('') || '<p class="muted">아직 쓴 내용이 없어요.</p>'}
+      <div class="tk-row tot"><span>작성 토큰 합계 <span class="muted">(이 캐릭터에 직접 쓴 내용)</span></span><b>${fmtN(total)}</b></div>
+      ${ext.length ? `<div class="tk-sub">불러온 세계관 · 공유 로어북</div>${ext.map(line).join('')}` : ''}
+      <div class="tk-row tot"><span>매 요청에 늘 들어가는 양<br><span class="muted">기본 설정·항상 포함 로어·등장인물·노트·상태창·세계관 + 가장 긴 인트로</span></span><b>${fmtN(fixed)}</b></div></div>
+      <div class="field" style="margin-top:14px"><label for="tk-lim">경고 기준 (매 요청 고정 분량)</label><input type="number" id="tk-lim" min="0" step="1000" value="${lim || ''}" placeholder="비워 두면 경고 없음 (예: 15000)"></div>
+      <button class="btn" style="width:100%" data-act="tokLimSave">기준 저장</button>
+      <p class="hint" style="margin-top:10px">한글 1글자를 약 1토큰, 영문은 4글자를 약 1토큰으로 어림한 값이에요. 실제 토큰은 쓰는 모델마다 달라요. ‘그때그때’ 항목은 키워드가 나오거나 그 인트로로 시작할 때만 들어가요. 여기에 대화 기록과 답변 설정 지시가 더해져서 실제 요청이 돼요.</p></div>`);
+  },
+  tokLimSave: async () => { S.settings.tokenLimit = Math.max(0, +$('#tk-lim').value || 0); await saveSettings(); closeSheet(); const el = $('#tokbar'); if (el) el.outerHTML = tokbarHTML(S.params.draft); toast('경고 기준을 저장했어요'); },
   introImgPick: d => { closeSheet(); window.__introImgRes?.(d.tag); window.__introImgRes = null; },
   introImgNew: async () => {
     const f = await pickFile('image/*'); if (!f) return; const dd = S.params.draft;
@@ -1922,7 +1983,9 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.target.id === 'inp' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); sendMessage(); }
 });
+document.addEventListener('change', e => { if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar(); });
 document.addEventListener('input', e => {
+  if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar();
   if (e.target.classList?.contains('iblk-ta')) {
     const card = e.target.closest('.intro'), tas = $$('.iblk-ta', card);
     let total = tas.reduce((n, t) => n + t.value.length, 0);
