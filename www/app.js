@@ -1273,43 +1273,112 @@ async function csSaveLook(patch) {
   applyLook($('#chatScroll'), ch); renderMsgs(false); S.cs.keepY = true; openCS();
 }
 
-// ================= 핸드폰 엿보기 =================
+// ================= 핸드폰 엿보기 (리핀식: 누구 폰 → 부팅 → 홈 화면 · 앱) =================
+const WALLS = { sunset: ['노을', 'linear-gradient(180deg,#3B2A6B 0%,#8B3F7A 45%,#E0857A 100%)'], sea: ['바다', 'linear-gradient(180deg,#0E2F44 0%,#14646E 50%,#4FB3B0 100%)'], rose: ['장미', 'linear-gradient(180deg,#5A1E3C 0%,#A3456E 50%,#E7A1B8 100%)'], forest: ['숲', 'linear-gradient(180deg,#14301F 0%,#2F6B43 55%,#8FC27F 100%)'] };
+const PH_APPS = [['memo', '메모', '📒', '#F7D54A'], ['diary', '일기', '📔', '#E26D8C'], ['wallet', '지갑', '💳', '#2B2B30'], ['watch', '시청 기록', '▶', '#E5332A'], ['settings', '설정', '⚙', '#8E8E93']];
+const PH_DOCK = [['calls', '전화', '📞', '#34C759'], ['msgs', '메시지', '💬', '#34C759'], ['web', '인터넷', '🌐', '#2F7BF6']];
+const BOOT_STEPS = ['메시지를 동기화하는 중', '통화 기록을 불러오는 중', '메모와 일정을 여는 중', '결제 내역을 확인하는 중', '알림을 준비하는 중'];
+function phOwners(ch) { return [{ key: 'main', name: ch.name, avatar: ch.avatar, desc: [ch.description, ch.personality].filter(Boolean).join('\n') }, ...(ch.cast || []).filter(c => c.name?.trim()).map(c => ({ key: c.id, name: c.name, avatar: c.avatar, desc: c.desc || '' }))]; }
+function phStore(chat) { chat.phones ||= {}; if (chat.phone?.data && !chat.phones.main) { chat.phones.main = [{ id: uid(), t: chat.phone.at || Date.now(), at: chat.messages.length, data: chat.phone.data }]; delete chat.phone; } return chat.phones; }
+function phSnap(chat, owner) { const list = phStore(chat)[owner] || []; return list.find(x => x.id === S.params.snap) || list.at(-1); }
+const phWho = (ch, name) => { const n = (name || '').replace(/[♡♥☆★~]/g, '').trim(); if (!n) return { name: '?' };
+  const near = (a, b) => a && b && (a === b || (Math.min(a.length, b.length) >= 2 && (a.includes(b) || b.includes(a))));
+  if (n === userName() || (userName().length >= 2 && near(n, userName()))) return userObj();
+  if (near(n, ch.name) || ch.name.split(/\s+/).some(w => w.length >= 2 && w === n)) return ch;
+  return (ch.cast || []).find(c => near(n, c.name) || (c.name || '').split(/\s+/).some(w => w.length >= 2 && w === n)) || { name: n }; };
+const phArr = x => Array.isArray(x) ? x : [];
+function phAppHTML(ch, D, owner) {
+  const app = S.params.app, sub2 = S.params.sub, back = (t, act = 'phApp', v = '') => `<div class="pa-nav"><button class="pa-back" data-act="${act}" data-v="${v}">‹ ${t}</button></div>`;
+  if (app === 'msgs') { const rooms = phArr(D.messages);
+    if (sub2 != null && rooms[sub2]) { const r = rooms[sub2], w = phWho(ch, r.name);
+      return `<div class="pa-room"><div class="pa-rhead"><button class="pa-back" data-act="phSub" data-v="">‹</button><div class="pa-rwho">${avatar(w, 'sm')}<span>${esc(r.name)} ›</span></div></div>
+        <div class="pa-bubs">${r.time ? `<div class="pa-day">${esc(r.time)}</div>` : ''}${phArr(r.messages).map(m => `<div class="pa-b ${m.me ? 'me' : ''}">${esc(m.text)}</div>`).join('')}${phArr(r.messages).at(-1)?.me ? '<div class="pa-read">전송됨</div>' : ''}</div>
+        <div class="pa-input"><span>＋</span><div>문자 메시지</div></div></div>`; }
+    return `${back('')}<h1 class="pa-h">메시지</h1>${rooms.map((r, i) => `<button class="pa-row" data-act="phSub" data-v="${i}">${r.unread ? '<i class="pa-dot"></i>' : ''}${avatar(phWho(ch, r.name), '')}<span class="grow"><span class="pa-t"><b>${esc(r.name)}</b><small>${esc(r.time || '')} ›</small></span><small class="pa-2l">${esc(phArr(r.messages).at(-1)?.text || '')}</small></span></button>`).join('')}`; }
+  if (app === 'memo') { const ms = phArr(D.memos);
+    if (sub2 != null && ms[sub2]) { const m = ms[sub2]; return `${back('메모', 'phSub', '')}<div class="pa-date">${esc(m.time || '')}</div><h1 class="pa-h2">${esc(m.title)}</h1><div class="pa-txt">${esc(m.body)}</div>`; }
+    const row = (m, i) => `<button class="pa-li" data-act="phSub" data-v="${i}"><b>${esc(m.title)}</b><small><span>${esc(m.time || '')}</span> ${esc((m.body || '').slice(0, 40))}</small></button>`;
+    const pin = ms.map((m, i) => [m, i]).filter(([m]) => m.pinned), rest = ms.map((m, i) => [m, i]).filter(([m]) => !m.pinned);
+    return `${back('')}<h1 class="pa-h">메모</h1>${pin.length ? `<div class="pa-gh">고정됨</div><div class="pa-grp">${pin.map(([m, i]) => row(m, i)).join('')}</div>` : ''}<div class="pa-gh">메모</div><div class="pa-grp">${rest.map(([m, i]) => row(m, i)).join('') || '<div class="pa-li muted">비어 있어요</div>'}</div><div class="pa-foot">메모 ${ms.length}개</div>`; }
+  if (app === 'diary') { const ds = phArr(D.diary);
+    if (sub2 != null && ds[sub2]) { const d = ds[sub2]; return `${back('일기', 'phSub', '')}<div class="pa-date c">${esc(d.date || '')}</div><h1 class="pa-h2">${esc(d.title)}</h1><div class="pa-txt">${esc(d.body)}</div>`; }
+    return `${back('')}<h1 class="pa-h">일기</h1><div class="pa-grp">${ds.map((d, i) => `<button class="pa-li" data-act="phSub" data-v="${i}"><span class="pa-blue">${esc(d.date || '')}</span><b>${esc(d.title)}</b><small class="pa-2l">${esc(d.body || '')}</small></button>`).join('')}</div><div class="pa-foot">일기 ${ds.length}편</div>`; }
+  if (app === 'wallet') { const W = D.wallet || {}, ps = phArr(W.payments);
+    return `${back('')}<h1 class="pa-h">지갑</h1><div class="pa-card"><span>${esc(W.card || '체크카드')}</span><b>•••• ${String(1000 + (ch.name.length * 731) % 9000)}</b></div><div class="pa-gh">최근 결제</div><div class="pa-grp">${ps.map(x => `<div class="pa-li pa-pay"><span class="grow"><b>${esc(x.place)}</b><small>${esc(x.time || '')}</small></span><b class="pa-amt">${esc(String(x.amount))}</b></div>`).join('') || '<div class="pa-li muted">결제 내역이 없어요</div>'}</div>`; }
+  if (app === 'watch') { const f = S.params.wf || '전체', ws = phArr(D.watch).filter(x => f === '전체' || (f === 'Shorts') === (x.type === 'shorts'));
+    const days = [...new Set(ws.map(x => x.day || '최근'))];
+    return `${back('')}<h1 class="pa-h">시청 기록</h1><div class="pa-chips">${['전체', '동영상', 'Shorts'].map(t => `<button class="${t === f ? 'on' : ''}" data-act="phWf" data-v="${t}">${t}</button>`).join('')}</div>
+      ${days.map(dd => `<div class="pa-gh big">${esc(dd)}</div>${ws.filter(x => (x.day || '최근') === dd).map(x => x.type === 'shorts' ? `<div class="pa-short"><div class="pa-th sh" style="background:${phGrad(x.title)}"><span>${esc((x.title || '').slice(0, 14))}</span></div><b>${esc(x.title)}</b><small>조회수 ${esc(x.views || '')}</small></div>` : `<div class="pa-vid"><div class="pa-th" style="background:${phGrad(x.title)}"><em>${esc(x.dur || '')}</em></div><span class="grow"><b class="pa-2l">${esc(x.title)}</b><small>${esc(x.channel || '')} · 조회수 ${esc(x.views || '')}</small></span></div>`).join('')}`).join('') || '<p class="muted" style="text-align:center">기록이 없어요</p>'}`; }
+  if (app === 'calls') { const f = S.params.cf || '전체', cs = phArr(D.calls).filter(c => f === '전체' || c.type === 'missed');
+    return `${back('')}<h1 class="pa-h">최근 기록</h1><div class="pa-seg">${['전체', '부재중'].map(t => `<button class="${t === f ? 'on' : ''}" data-act="phCf" data-v="${t}">${t}</button>`).join('')}</div>
+      <div class="pa-grp flat">${cs.map(c => `<div class="pa-li pa-call ${c.type === 'missed' ? 'miss' : ''}"><span class="ci">${c.type === 'out' ? '↗' : c.type === 'missed' ? '↙' : '↙'}</span><span class="grow"><b>${esc(c.name)}</b><small>${c.type === 'missed' ? '부재중 전화' : c.type === 'out' ? '발신 전화' : '받은 전화'}${c.dur ? ' · ' + esc(c.dur) : ''}</small></span><small>${esc(c.time || '')}</small></div>`).join('') || '<div class="pa-li muted">기록이 없어요</div>'}</div>`; }
+  if (app === 'web') { const ws = phArr(D.web);
+    return `${back('')}<h1 class="pa-h">인터넷</h1><div class="pa-sub">검색과 방문 기록</div><div class="pa-grp">${ws.map(x => `<div class="pa-li pa-web"><span class="pa-fav">${esc((x.domain || '?')[0].toUpperCase())}</span><span class="grow"><b>${esc(x.title)}</b><small>${esc(x.domain || '')} · ${esc(x.time || '')}</small>${x.query ? `<small class="pa-blue">🔍 ${esc(x.query)}</small>` : ''}</span></div>`).join('')}</div>`; }
+  if (app === 'settings') { const ui = S.ph.ui, o = phOwners(ch).find(x => x.key === owner) || {};
+    return `${back('')}<h1 class="pa-h">설정</h1><div class="pa-grp"><div class="pa-li pa-prof">${avatar(o, '')}<span class="grow"><b>${esc(o.name)}</b><small>${esc(D.profileNote || `${o.name}의 폰`)}</small></span></div></div>
+      <div class="pa-grp"><div class="pa-li pa-set"><span class="si" style="background:#34C759">🔋</span><span class="grow">배터리</span><small>${esc(String(D.battery ?? ''))}${/%/.test(String(D.battery)) ? '' : '%'}</small></div><div class="pa-li pa-set"><span class="si" style="background:#8E8E93">🕒</span><span class="grow">날짜 및 시간</span><small>${esc(D.date || '')}</small></div></div>
+      <div class="pa-grp"><div class="pa-li pa-set"><span class="si" style="background:#5E5CE6">⌛</span><span class="grow">스크린 타임</span><small>${esc(D.screenTime || '')} ›</small></div></div>
+      <div class="pa-gh">배경화면</div><div class="pa-grp pa-walls"><button class="pa-w add" data-act="phWallPhoto"><span>＋</span>사진 선택</button>${Object.entries(WALLS).map(([k, [n, g]]) => `<button class="pa-w ${ui.wall === k ? 'on' : ''}" data-act="phWall" data-v="${k}"><i style="background:${g}"></i>${n}</button>`).join('')}</div>
+      <div class="pa-gh">화면 모드</div><div class="pa-grp pa-modes">${[['light', '라이트'], ['dark', '다크']].map(([k, n]) => `<button class="${ui.mode === k ? 'on' : ''}" data-act="phMode" data-v="${k}"><i class="pm-${k}"><b></b><b></b><b></b></i>${n}<span class="rd">${ui.mode === k ? '✓' : ''}</span></button>`).join('')}</div>`; }
+  return '';
+}
+function phGrad(t = '') { let h = 0; for (const c of t) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg,hsl(${h},55%,42%),hsl(${(h + 50) % 360},60%,28%))`; }
+function phHomeHTML(D) {
+  const w = D.weather || {}, c = D.calendar || {}, unread = phArr(D.messages).filter(r => r.unread).length;
+  const day = (String(D.date || '').match(/(\d{1,2})일/) || [])[1] || new Date().getDate(), wd = (String(D.date || '').match(/([월화수목금토일])요일/) || [])[1] || '오늘';
+  const icon = ([k, n, ic, bg], badge) => `<button class="ph-ic" data-act="phApp" data-v="${k}"><span class="ico" style="background:${bg}">${ic}${badge ? `<em>${badge}</em>` : ''}</span><small>${n}</small></button>`;
+  return `<div class="ph-home"><div class="ph-wid"><div class="wg weather"><b>${esc(String(w.temp ?? 14))}°C</b><span>☀ ${esc(w.cond || '맑음')}</span><small>최고 ${esc(String(w.hi ?? ''))}° · 최저 ${esc(String(w.lo ?? ''))}°</small></div><div class="wg cal"><span class="wd">${esc(wd)}</span><b>${esc(String(day))}</b><div class="ev"><i></i><span><span>${esc(c.title || '일정 없음')}</span><small>${esc(c.time || '')}</small></span></div></div></div>
+    <div class="ph-wl"><span>날씨</span><span>캘린더</span></div>
+    <div class="ph-grid">${PH_APPS.map(a => icon(a)).join('')}</div>
+    <div class="ph-dock">${PH_DOCK.map(a => icon(a, a[0] === 'msgs' && unread ? unread : 0)).join('')}</div></div>`;
+}
 VIEWS.phone = m => {
   const chat = curChat(); if (!chat) { navBack(); return; } const ch = charById(chat.charId);
-  const P = chat.phone?.data; const tab = S.params.tab || '메신저';
-  const tabs = ['알림', '메신저', '메모', '검색', '갤러리'];
-  let inner;
-  if (S.busy['phone' + chat.id]) inner = `<div class="ph-empty">${loading(`${ch.name}의 핸드폰을 여는 중…`)}</div>`;
-  else if (!P) inner = `<div class="ph-empty"><div style="font-size:40px">📱</div><p>${esc(ch.name)}의 핸드폰을 몰래 열어볼까요?<br><span class="muted">지금까지의 대화를 바탕으로 AI가 만들어요.</span></p><button class="btn" data-act="phoneGen">열어보기</button></div>`;
-  else {
-    let body = '';
-    if (tab === '알림') body = (P.notifications || []).map(n => `<div class="ph-card"><div class="ph-app">${esc(n.app || '알림')}</div><div>${esc(n.text)}</div></div>`).join('');
-    if (tab === '메신저') {
-      const ci = S.params.room;
-      if (ci == null) body = (P.messenger || []).map((r, i) => `<button class="ph-room" data-act="phoneRoom" data-i="${i}"><div class="av sm">${esc((r.name || '?')[0])}</div><div class="tx"><b>${esc(r.name)}</b><div class="muted">${esc(r.messages?.at(-1)?.text || '')}</div></div></button>`).join('');
-      else { const r = P.messenger[ci]; body = `<button class="btn sm ghost" data-act="phoneRoom" data-i="">‹ 목록</button><div class="ph-roomname">${esc(r.name)}</div>` + (r.messages || []).map(x => `<div class="ph-msg ${x.me ? 'me' : ''}"><span>${esc(x.text)}</span></div>`).join(''); }
-    }
-    if (tab === '메모') body = (P.memos || []).map(x => `<div class="ph-card"><b>${esc(x.title)}</b><div style="white-space:pre-wrap">${esc(x.body)}</div></div>`).join('');
-    if (tab === '검색') body = `<div class="ph-card">${(P.searches || []).map(s => `<div class="ph-search">🔍 ${esc(s)}</div>`).join('')}</div>`;
-    if (tab === '갤러리') body = `<div class="ph-gal">${(P.gallery || []).map(s => `<div class="ph-photo"><span>🖼</span>${esc(s)}</div>`).join('')}</div>`;
-    inner = `<div class="ph-top"><span>${esc(P.time || '')}</span><span>${esc(P.battery || '')}</span></div>
-      <div class="ph-tabs">${tabs.map(t => `<button class="${t === tab ? 'on' : ''}" data-act="phoneTab" data-v="${t}">${t}</button>`).join('')}</div>
-      <div class="ph-body">${body || '<div class="muted" style="padding:20px;text-align:center">비어 있어요</div>'}</div>`;
+  const owners = phOwners(ch), owner = S.params.owner || 'main', o = owners.find(x => x.key === owner) || owners[0];
+  const busy = S.busy['phone' + chat.id + owner], snap = phSnap(chat, owner);
+  S.ph = S.ph || {}; S.ph.ui = { wall: 'rose', mode: 'dark', ...(chat.phoneUi || {}) };
+  if (S.params.on && snap && !busy) {
+    const D = snap.data || {}, ui = S.ph.ui, app = S.params.app;
+    m.innerHTML = `<div class="ph2 pm-${ui.mode} ${app ? 'in-app' : ''}" style="${app ? '' : `background:${ui.photo ? `url('${ui.photo}') center/cover` : WALLS[ui.wall]?.[1] || WALLS.rose[1]}`}">
+      <div class="ph2-sb"><b>${esc(D.time || '')}</b><span>${esc(o.name)}의 폰</span><b>🔋 ${esc(String(D.battery ?? ''))}${/%/.test(String(D.battery)) ? '' : '%'}</b></div>
+      <button class="ph2-x" data-act="phOff" aria-label="핸드폰 닫기">✕</button>
+      <div class="ph2-body">${app ? `<div class="pa">${phAppHTML(ch, D, owner)}</div>` : phHomeHTML(D)}</div></div>`;
+    return;
   }
-  m.innerHTML = `${bar(`${esc(ch.name)}의 핸드폰`, P && !S.busy['phone' + chat.id] ? `<button class="btn sm sub" data-act="phoneGen">새로 보기</button>` : '')}
-    <div class="scroll"><div class="phone">${inner}</div><p class="muted" style="text-align:center;margin:12px 0 30px">AI가 지어낸 내용이에요. 대화 기억에는 들어가지 않아요.</p></div>`;
+  const n = S.ph.boot || 0;
+  m.innerHTML = `${bar('누구의 핸드폰을 볼까요?', `<button class="ib" data-act="phHist" aria-label="이전에 본 기록">🕒</button>`)}
+    <div class="scroll ph-pick"><div class="ph-who">${owners.map(x => `<button class="${x.key === owner ? 'on' : ''}" data-act="phOwner" data-v="${x.key}" ${busy ? 'disabled' : ''}>${avatar(x, '')}<span>${esc(x.name)}</span></button>`).join('')}</div>
+    <div class="ph-frame"><div class="ph-notch"></div>
+      ${busy ? `<div class="ph-boot"><div class="dots"><i></i><i></i><i></i></div><div class="pb"><i style="width:${Math.min(95, 12 + n * 18)}%"></i></div><span>${BOOT_STEPS[n % BOOT_STEPS.length]}</span></div>`
+      : `<div class="ph-off">${avatar(o, 'lg')}<b>${esc(o.name)}의 핸드폰</b><span class="muted">${snap ? `${new Date(snap.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}에 본 화면이 있어요` : '지금까지의 대화를 바탕으로 AI가 만들어요'}</span></div>`}
+    </div>
+    ${busy ? '' : `<div class="ph-acts">${snap ? `<button class="ph-slide" data-act="phOn"><span>➜</span>밀어서 전원 켜기</button><button class="btn sm ghost" data-act="phGen">지금 시점으로 새로 열기</button>` : `<button class="ph-slide" data-act="phGen"><span>➜</span>밀어서 전원 켜기</button>`}</div>`}
+    <p class="muted" style="text-align:center;font-size:12px;margin:10px 0 30px">AI가 지어낸 내용이에요. 대화 기억에는 들어가지 않아요.</p></div>`;
 };
-async function phoneGen() {
-  const chat = curChat(); const ch = charById(chat.charId);
-  S.busy['phone' + chat.id] = true; renderMain();
+async function phoneGen(owner) {
+  const chat = curChat(); const ch = charById(chat.charId); const o = phOwners(ch).find(x => x.key === owner) || phOwners(ch)[0];
+  const key = 'phone' + chat.id + owner; if (S.busy[key]) return;
+  S.busy[key] = true; S.ph.boot = 0; renderMain();
+  const tick = setInterval(() => { S.ph.boot++; if (S.view === 'phone' && !S.params.on) renderMain(); }, 1600);
   try {
     const p = buildPrompt(chat, chat.messages.length, true);
-    const out = await complete(p.system + '\n\n[지금 할 일]\n이야기를 이어 쓰지 말고, 지시받은 JSON만 출력한다.', [...p.messages, { role: 'user', content: sub(`(OOC: 지금 시점의 {{char}}의 스마트폰 내용을 상상해서 만들어줘. 지금까지의 대화와 {{char}}의 성격·비밀·{{user}}에 대한 감정이 은근히 드러나게. 다음 JSON 하나만 출력해:
-{"time":"시계 시간 HH:MM","battery":"배터리 예: 64%","notifications":[{"app":"앱 이름","text":"알림 내용"}],"messenger":[{"name":"대화 상대","messages":[{"me":true,"text":"{{char}}가 보낸 말"},{"me":false,"text":"상대가 보낸 말"}]}],"memos":[{"title":"메모 제목","body":"내용"}],"searches":["최근 검색어"],"gallery":["사진 한 장을 설명하는 짧은 문장"]}
-messenger는 3~4개 방(그중 하나는 {{user}}와의 방), 각 방 3~6개 메시지. notifications 3~5개, memos 2~3개, searches 5~7개, gallery 4~6개.)`, ch) }], 3000);
-    chat.phone = { at: Date.now(), data: parseJSONLoose(out) }; await saveChat(chat);
+    const who = owner === 'main' ? '{{char}}' : `${o.name} ({{char}}의 주변 인물. 설정: ${o.desc || '대화 속 모습 참고'})`;
+    const out = await complete(p.system + '\n\n[지금 할 일]\n이야기를 이어 쓰지 말고, 지시받은 JSON만 출력한다.', [...p.messages, { role: 'user', content: sub(`(OOC: 지금 이 시점의 ${who}의 스마트폰 속을 상상해서 만들어줘. 지금까지의 대화, 이 사람의 성격·말투·비밀·인간관계, {{user}}에 대한 감정이 은근히 드러나게. 메시지 말투는 각 인물의 말투를 살릴 것. 다음 JSON 하나만 출력:
+{"time":"HH:MM","date":"YYYY년 M월 D일 X요일","battery":"64%","screenTime":"4시간 18분","profileNote":"설정 앱 프로필 밑에 적어 둔 한 줄","weather":{"temp":14,"cond":"맑음","hi":14,"lo":8},"calendar":{"title":"오늘 일정 제목","time":"19:30"},
+"messages":[{"name":"대화 상대 이름","time":"오후 3:12","unread":true,"messages":[{"me":true,"text":"폰 주인이 보낸 말"},{"me":false,"text":"상대가 보낸 말"}]}],
+"memos":[{"title":"제목","body":"내용","time":"오후 2:10","pinned":true}],
+"diary":[{"date":"2024년 3월 15일 금요일 · 오후 3:14","title":"제목","body":"일기 본문 (6~10문장, 폰 주인의 속마음)"}],
+"wallet":{"card":"카드 이름","payments":[{"place":"가맹점","amount":"12,800원","time":"오늘 오후 1:20"}]},
+"watch":[{"day":"어제","type":"video","title":"영상 제목","channel":"채널명","views":"4.2만회","dur":"14:20"},{"day":"수요일","type":"shorts","title":"쇼츠 제목","views":"18.2만회"}],
+"calls":[{"name":"이름","type":"missed","time":"오후 3:05","dur":""},{"name":"이름","type":"in","time":"3월 14일","dur":"1:42"}],
+"web":[{"title":"방문한 페이지 제목","domain":"example.com","time":"오후 2:58","query":"그때 검색한 검색어"}]}
+messages는 4~5개 방(그중 하나는 {{user}}와의 방, 최근 순), 방마다 4~8개 메시지. memos 3개(1개 pinned), diary 2편, payments 5~7개, watch 5~6개, calls 4~6개, web 3~5개. 실제 브랜드명·실존 인물은 피할 것.)`, ch) }], 6000);
+    const data = parseJSONLoose(out);
+    const list = (phStore(chat)[owner] ||= []); list.push({ id: uid(), t: Date.now(), at: chat.messages.length, data }); if (list.length > 10) list.shift();
+    await saveChat(chat); S.params.snap = null; S.params.on = true; S.params.app = null;
+    if (navigator.vibrate && lookOf(ch).haptic !== false) navigator.vibrate(25);
   } catch (e) { toast('핸드폰을 열지 못했어요: ' + e.message, true); }
-  finally { delete S.busy['phone' + chat.id]; if (S.view === 'phone') { S.params.room = null; renderMain(); } }
+  finally { clearInterval(tick); delete S.busy[key]; if (S.view === 'phone') renderMain(); }
 }
 
 // ================= 대화 목록 =================
@@ -2167,7 +2236,7 @@ const A = {
   },
   branch: async d => {
     const chat = curChat(); const i = chat.messages.findIndex(m => m.id === d.id);
-    const c = { ...clone(chat), id: uid(), title: `${chat.title} (분기)`, createdAt: Date.now(), messages: clone(chat.messages.slice(0, i + 1)), phone: undefined };
+    const c = { ...clone(chat), id: uid(), title: `${chat.title} (분기)`, createdAt: Date.now(), messages: clone(chat.messages.slice(0, i + 1)), phone: undefined, phones: undefined };
     if (c.memory && c.memory.upto > i + 1) c.memory = { summary: '', events: [], upto: 0 };
     S.chats.push(c); await saveChat(c); S.params = { chatId: c.id }; S.selMsg = null; render(); toast('여기서 새 갈래를 만들었어요. 원래 대화는 대화 목록에 남아 있어요.');
   },
@@ -2246,10 +2315,22 @@ const A = {
   delShortcut: d => { readNotesForm(); S.params.sd = S.params.sd.filter(s => s.id !== d.id); renderMain(); },
   saveNotes: async () => { readNotesForm(); S.settings.notes = S.params.nd.filter(n => n.title.trim() || n.content.trim()); S.settings.shortcuts = S.params.sd.filter(s => s.cmd.length > 1); await saveSettings(); navBack(); toast('저장했어요'); },
   // --- 핸드폰 ---
-  openPhone: () => { closeSheet(); go('phone', { chatId: S.params.chatId, tab: '메신저' }); },
-  phoneGen: () => phoneGen(),
-  phoneTab: d => { S.params.tab = d.v; S.params.room = null; renderMain(); },
-  phoneRoom: d => { S.params.room = d.i === '' ? null : +d.i; renderMain(); },
+  openPhone: () => { closeSheet(); S.ph = {}; go('phone', { chatId: S.params.chatId, owner: 'main' }); },
+  phOwner: d => { S.params.owner = d.v; S.params.snap = null; renderMain(); },
+  phGen: () => phoneGen(S.params.owner || 'main'),
+  phOn: () => { S.params.on = true; S.params.app = null; renderMain(); },
+  phOff: () => { S.params.app = null; S.params.sub = null; S.params.on = false; renderMain(); },
+  phApp: d => { S.params.app = d.v || null; S.params.sub = null; renderMain(); $('.ph2-body')?.scrollTo(0, 0); },
+  phSub: d => { S.params.sub = d.v === '' ? null : +d.v; renderMain(); $('.ph2-body')?.scrollTo(0, d.v === '' ? 0 : 1e6); },
+  phWf: d => { S.params.wf = d.v; renderMain(); },
+  phCf: d => { S.params.cf = d.v; renderMain(); },
+  phWall: async d => { const chat = curChat(); chat.phoneUi = { ...(chat.phoneUi || {}), wall: d.v, photo: '' }; await saveChat(chat); renderMain(); },
+  phWallPhoto: async () => { const f = await pickFile('image/*'); if (!f) return; const chat = curChat(); chat.phoneUi = { ...(chat.phoneUi || {}), photo: await fileToImage(f, 900, false, 0.8) }; await saveChat(chat); renderMain(); toast('배경화면을 바꿨어요'); },
+  phMode: async d => { const chat = curChat(); chat.phoneUi = { ...(chat.phoneUi || {}), mode: d.v }; await saveChat(chat); renderMain(); },
+  phHist: () => { const chat = curChat(), ch = charById(chat.charId), owner = S.params.owner || 'main', list = phStore(chat)[owner] || [], o = phOwners(ch).find(x => x.key === owner);
+    sheet(`${o?.name || ''}의 핸드폰 기록`, list.length ? `<div class="list">${[...list].reverse().map(x => `<div class="item"><button class="tx grow" data-act="phPickSnap" data-id="${x.id}" style="border:0;background:none;text-align:left;color:inherit;cursor:pointer"><div class="t">${new Date(x.t).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div><div class="s">${x.at}번째 메시지 시점 · ${esc(x.data?.date || '')} ${esc(x.data?.time || '')}</div></button><button class="ib" data-act="phDelSnap" data-id="${x.id}" aria-label="기록 삭제">✕</button></div>`).join('')}</div>` : '<p class="pad muted">아직 열어 본 기록이 없어요.</p>'); },
+  phPickSnap: d => { closeSheet(); S.params.snap = d.id; S.params.on = true; S.params.app = null; renderMain(); },
+  phDelSnap: async d => { const chat = curChat(), st = phStore(chat), owner = S.params.owner || 'main'; st[owner] = (st[owner] || []).filter(x => x.id !== d.id); await saveChat(chat); A.phHist(); renderMain(); },
   // --- 마법사 ---
   wizTag: (d, el) => { const arr = S.params.w[d.k]; const i = arr.indexOf(d.v); i >= 0 ? arr.splice(i, 1) : arr.push(d.v); el.classList.toggle('on'); },
   wizAdd: d => { const inp = $(`.wiz-custom[data-k="${d.k}"]`); const v = inp.value.trim(); if (!v) return; S.params.w.name = $('#w-name').value; S.params.w.extra = $('#w-extra').value; if (!S.params.w[d.k].includes(v)) S.params.w[d.k].push(v); renderMain(); },
