@@ -20,8 +20,10 @@ async function tx(store, mode, fn) {
   });
 }
 const all = s => tx(s, 'readonly', st => st.getAll());
-const put = (s, v) => tx(s, 'readwrite', st => st.put(v));
-const del = (s, id) => tx(s, 'readwrite', st => st.delete(id));
+const SYNC_STORES = ['characters', 'lorebooks', 'personas', 'chats', 'worlds'];
+const putRaw = (s, v) => tx(s, 'readwrite', st => st.put(v));
+const put = (s, v) => { if (SYNC_STORES.includes(s) || (s === 'meta' && v?.id === 'settings')) { v._t = Date.now(); syncSoon(); } return putRaw(s, v); };
+const del = (s, id) => { if (SYNC_STORES.includes(s)) { S.tomb = S.tomb || {}; S.tomb[s + ':' + id] = Date.now(); putRaw('meta', { id: 'tomb', map: S.tomb }); syncSoon(); } return tx(s, 'readwrite', st => st.delete(id)); };
 const clearStore = s => tx(s, 'readwrite', st => st.clear());
 
 // ================= 상수 =================
@@ -1967,11 +1969,18 @@ VIEWS.settings = m => {
       <div class="row"><button class="btn grow" data-act="saveSettings">설정 저장</button><button class="btn ghost" data-act="resetPrompt">지침 기본값</button></div>
     </div>
     <div class="card">
+      <b>기기 간 동기화 (GitHub)</b><p class="muted">웹과 폰 앱에 같은 GitHub 토큰을 넣으면, 캐릭터·대화·세계관·설정이 내 GitHub 계정의 비공개 Gist를 통해 자동으로 맞춰져요. 앱을 열 때, 앱을 닫거나 내릴 때, 수정 후 20초 뒤에 동기화해요.</p>
+      <div class="field"><label for="s-ghtok">GitHub 토큰</label><input type="password" id="s-ghtok" autocomplete="off" placeholder="ghp_… 또는 github_pat_…" value="${esc(st.sync?.token || '')}"><span class="hint">GitHub → Settings → Developer settings → Personal access tokens에서 만들어요. Tokens (classic)이면 <b>gist</b> 권한 하나만 체크하면 돼요. 토큰은 이 기기에만 저장되고 동기화·백업 파일에는 들어가지 않아요.</span></div>
+      <label class="switch" style="margin-bottom:6px"><input type="checkbox" id="s-synckeys" ${st.sync?.keys ? 'checked' : ''}> API 키도 함께 동기화 (비공개 Gist라도 주소를 아는 사람은 볼 수 있어요)</label>
+      ${syncStatHTML()}
+      <div class="row"><button class="btn" data-act="syncSave">저장하고 지금 동기화</button>${st.sync?.token ? '<button class="btn ghost" data-act="syncOff">동기화 끄기</button>' : ''}</div>
+    </div>
+    <div class="card">
       <b>백업 · 기기 간 옮기기</b><p class="muted">웹과 폰 앱은 저장 공간이 따로예요. 한쪽에서 백업을 내보내고 다른 쪽에서 가져오면 똑같이 옮겨져요.</p>
       <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="s-withkey"> 백업에 API 키 포함</label>
       <div class="row"><button class="btn sub" data-act="exportAll">백업 내보내기</button><button class="btn sub" data-act="importAll">백업 가져오기</button><button class="btn danger" data-act="wipeAll">전체 삭제</button></div>
     </div>
-    <p class="muted" style="text-align:center;margin-bottom:40px">민트챗 v3 · 모든 데이터는 이 기기에만 저장돼요</p>
+    <p class="muted" style="text-align:center;margin-bottom:40px">민트챗 v3 · ${st.sync?.token ? 'GitHub 동기화 사용 중' : '모든 데이터는 이 기기에만 저장돼요'}</p>
   </div></div>`;
 };
 function readSettingsForm() {
@@ -2715,8 +2724,12 @@ const A = {
     } catch (e) { toast(e.message, true); }
     finally { el.disabled = false; el.textContent = '연결 테스트'; }
   },
+  syncSave: async () => { const tok = $('#s-ghtok').value.trim(); if (!tok) return toast('토큰을 넣어 주세요', true);
+    const changed = tok !== S.settings.sync?.token; S.settings.sync = { ...(S.settings.sync || {}), token: tok, keys: $('#s-synckeys').checked, ...(changed ? { gist: '', last: 0 } : {}) };
+    S.settings._t = Date.now(); await putRaw('meta', S.settings); await syncNow(true); renderMain(); },
+  syncOff: async () => { if (!confirm('이 기기의 동기화를 끌까요? GitHub에 올라간 데이터와 이 기기 데이터는 그대로 남아요.')) return; delete S.settings.sync; await putRaw('meta', S.settings); renderMain(); toast('동기화를 껐어요'); },
   exportAll: async () => {
-    const st = clone(S.settings); if (!$('#s-withkey').checked) st.keys = {};
+    const st = clone(S.settings); delete st.sync; if (!$('#s-withkey').checked) st.keys = {};
     const data = { mintchat: 'backup', version: 2, exportedAt: new Date().toISOString(), characters: S.chars, worlds: S.worlds, lorebooks: S.lores, personas: S.personas, chats: S.chats, settings: st };
     const d = new Date(); download(`mintchat-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`, JSON.stringify(data));
   },
@@ -2798,10 +2811,92 @@ document.addEventListener('change', async e => {
 });
 
 // ================= 시작 =================
+// ================= 기기 간 동기화 (GitHub 비공개 Gist) =================
+const GIST_DESC = 'mintchat-sync (민트챗 자동 동기화 — 지우지 마세요)', CHUNK = 700000;
+const u8len = str => { let n = 0; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : (c >= 0xD800 && c < 0xDC00) ? (i++, 4) : 3; } return n; };
+let _syncT;
+function syncSoon() { if (!S.settings?.sync?.token) return; S.syncDirty = true; try { localStorage.setItem('mc-dirty', '1'); } catch { } clearTimeout(_syncT); _syncT = setTimeout(() => syncNow(false), 20000); }
+async function gh(path, opt = {}) {
+  const r = await fetch('https://api.github.com' + path, { ...opt, headers: { Authorization: 'Bearer ' + S.settings.sync.token, Accept: 'application/vnd.github+json', ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } });
+  if (r.status === 401) throw new Error('GitHub 토큰이 맞지 않거나 만료됐어요');
+  if (r.status === 403 || r.status === 404) throw new Error('토큰에 Gist 권한이 없거나 Gist를 찾을 수 없어요 (' + r.status + ')');
+  if (!r.ok) throw new Error('GitHub 오류 ' + r.status + ': ' + (await r.text()).slice(0, 120));
+  return r.status === 204 ? null : r.json();
+}
+async function gistFile(f) { if (!f.truncated) return f.content; const r = await fetch(f.raw_url); if (!r.ok) throw new Error('큰 파일을 받지 못했어요'); return r.text(); }
+function packFiles(name, arr) {
+  const out = {}; let cur = [], size = 0, n = 0;
+  const flush = () => { out[`mc-${name}-${n++}.json`] = { content: JSON.stringify(cur) }; cur = []; size = 0; };
+  for (const x of arr) { const len = u8len(JSON.stringify(x)) + 1; if (size + len > CHUNK && cur.length) flush(); cur.push(x); size += len; }
+  if (cur.length || n === 0) flush();
+  return out;
+}
+const fnv = str => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36) + ':' + str.length; };
+const syncSettingsOf = st => { const c = clone(st); delete c.sync; if (!st.sync?.keys) delete c.keys; return c; };
+async function syncNow(manual) {
+  const cfgS = S.settings.sync; if (!cfgS?.token) { if (manual) toast('먼저 GitHub 토큰을 넣어 주세요', true); return; }
+  if (S.syncing) return; if (S.gen) { syncSoon(); return; }
+  S.syncing = true; clearTimeout(_syncT); syncBadge();
+  let dirty = S.syncDirty; try { dirty = dirty || localStorage.getItem('mc-dirty') === '1'; } catch { }
+  S.syncDirty = false; try { localStorage.removeItem('mc-dirty'); } catch { }
+  try {
+    let gid = cfgS.gist, ver = null;
+    if (gid) { try { ver = (await gh(`/gists/${gid}/commits?per_page=1`))[0]?.version; } catch (e) { if (!/찾을 수 없/.test(e.message)) throw e; gid = ''; } }
+    if (!gid) { const list = await gh('/gists?per_page=100'); gid = list.find(g => g.description === GIST_DESC)?.id || ''; if (gid) ver = (await gh(`/gists/${gid}/commits?per_page=1`))[0]?.version; }
+    const remoteSame = gid && ver && ver === cfgS.ver && cfgS.hashes;
+    if (remoteSame && !dirty) { S.settings.sync = { ...S.settings.sync, gist: gid, last: Date.now(), err: '' }; await putRaw('meta', S.settings); if (manual) toast('이미 최신이에요'); return; }
+    const local = { characters: S.chars, lorebooks: S.lores, personas: S.personas, chats: S.chats, worlds: S.worlds };
+    let pulled = 0, merged = local, tomb = { ...(S.tomb || {}) }, oldHashes = remoteSame ? cfgS.hashes : {};
+    if (!remoteSame && gid) {
+      const gist = await gh('/gists/' + gid); oldHashes = {};
+      const remote = { tomb: {}, settings: null }; for (const st of SYNC_STORES) remote[st] = [];
+      for (const [name, f] of Object.entries(gist.files)) {
+        const m = name.match(/^mc-(\w+)-\d+\.json$/); if (!m) continue; const txt = await gistFile(f); oldHashes[name] = fnv(txt); const v = JSON.parse(txt);
+        if (m[1] === 'tomb') Object.assign(remote.tomb, v[0] || {}); else if (m[1] === 'settings') remote.settings = v[0] || null; else if (remote[m[1]]) remote[m[1]].push(...v);
+      }
+      for (const [k, t] of Object.entries(remote.tomb)) tomb[k] = Math.max(tomb[k] || 0, t);
+      merged = {};
+      for (const st of SYNC_STORES) {
+        const map = new Map(remote[st].map(x => [x.id, x]));
+        for (const x of local[st]) { const r = map.get(x.id); if (!r || (x._t || 0) > (r._t || 0)) map.set(x.id, x); }
+        for (const [id, x] of [...map]) if (tomb[st + ':' + id] >= (x._t || 0)) map.delete(id);
+        merged[st] = [...map.values()];
+        const lIds = new Map(local[st].map(x => [x.id, x._t || 0]));
+        for (const x of merged[st]) if (!lIds.has(x.id) || lIds.get(x.id) < (x._t || 0)) { await putRaw(st, x); pulled++; }
+        for (const [id] of lIds) if (!map.has(id)) { await tx(st, 'readwrite', o => o.delete(id)); pulled++; }
+      }
+      if (remote.settings && (remote.settings._t || 0) > (S.settings._t || 0)) {
+        const keep = { sync: S.settings.sync, keys: S.settings.sync.keys && remote.settings.keys ? remote.settings.keys : S.settings.keys };
+        S.settings = { ...DEFAULT_SETTINGS, ...remote.settings, ...keep, models: { ...(remote.settings.models || {}) } };
+        await putRaw('meta', S.settings); pulled++; applyAppTheme();
+      }
+      S.tomb = tomb; await putRaw('meta', { id: 'tomb', map: tomb });
+    }
+    if (remoteSame) { merged = {}; for (const st of SYNC_STORES) merged[st] = local[st].filter(x => !(tomb[st + ':' + x.id] >= (x._t || 0))); }
+    // 올리기: 바뀐 파일만
+    const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0, tombS = Object.fromEntries(Object.entries(tomb).sort());
+    const files = {}; for (const st of SYNC_STORES) Object.assign(files, packFiles(st, [...merged[st]].sort(byId)));
+    Object.assign(files, packFiles('tomb', [tombS]), packFiles('settings', [syncSettingsOf(S.settings)]));
+    const hashes = {}, send = {};
+    for (const [name, f] of Object.entries(files)) { hashes[name] = fnv(f.content); if (hashes[name] !== oldHashes[name]) send[name] = f; }
+    for (const name of Object.keys(oldHashes)) if (!files[name]) send[name] = null;
+    let newVer = ver;
+    if (!gid) { const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: GIST_DESC, public: false, files }) }); gid = g.id; newVer = g.history?.[0]?.version; }
+    else if (Object.keys(send).length) { const g = await gh('/gists/' + gid, { method: 'PATCH', body: JSON.stringify({ files: send }) }); newVer = g.history?.[0]?.version; }
+    S.settings.sync = { ...S.settings.sync, gist: gid, ver: newVer, hashes, last: Date.now(), err: '' }; await putRaw('meta', S.settings);
+    if (pulled) { await loadAll(); if (!S.gen && !document.activeElement?.matches?.('textarea,input')) { if (S.view === 'chat' && !curChat()) { S.view = 'home'; S.params = {}; } render(); } else renderSide(); }
+    if (manual) toast(pulled ? `동기화했어요 (가져온 변경 ${pulled}건)` : '동기화했어요');
+  } catch (e) { S.settings.sync = { ...S.settings.sync, err: e.message }; await putRaw('meta', S.settings); if (manual) toast('동기화 실패: ' + e.message, true); S.syncDirty = true; try { localStorage.setItem('mc-dirty', '1'); } catch { } }
+  finally { S.syncing = false; syncBadge(); if (S.view === 'settings' && $('#syncStat')) $('#syncStat').outerHTML = syncStatHTML(); }
+}
+function syncStatHTML() { const c = S.settings.sync || {}; return `<p class="hint" id="syncStat">${S.syncing ? '동기화하는 중…' : c.err ? '⚠ ' + esc(c.err) : c.last ? '마지막 동기화: ' + new Date(c.last).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : c.token ? '아직 동기화하지 않았어요' : '꺼져 있어요'}</p>`; }
+function syncBadge() { document.documentElement.classList.toggle('syncing', !!S.syncing); }
+
 async function loadAll() {
   [S.chars, S.lores, S.personas, S.chats, S.worlds] = await Promise.all(['characters', 'lorebooks', 'personas', 'chats', 'worlds'].map(all));
   const meta = await all('meta'); const st = meta.find(x => x.id === 'settings');
   S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), keys: { ...(st?.keys || {}) }, models: { ...(st?.models || {}) } };
+  S.tomb = meta.find(x => x.id === 'tomb')?.map || {};
   for (const c of S.chats) if (!c.memory) c.memory = { summary: '', events: [], upto: 0 };
 }
 (async () => {
@@ -2809,5 +2904,7 @@ async function loadAll() {
   await loadAll(); applyAppTheme();
   history.replaceState({ d: 0 }, '');
   render();
+  if (S.settings.sync?.token) setTimeout(() => syncNow(false), 800);
+  document.addEventListener('visibilitychange', () => { if (document.hidden && S.syncDirty) syncNow(false); else if (!document.hidden && S.settings.sync?.token && Date.now() - (S.settings.sync.last || 0) > 60000) syncNow(false); });
   if (!window.Capacitor && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 })();
