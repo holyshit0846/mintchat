@@ -164,6 +164,45 @@ function initialStatusBlock(ch) {
   if (cfg.chars?.length) parts.push(`[${ch.name}]\n` + cfg.chars.map(f => `${f.name}: ${val(f)}`).join('\n'));
   return parts.length ? `\n<status>\n${parts.join('\n')}\n</status>` : '';
 }
+// ---------- 상태창 처음 값: AI가 캐릭터 설정·인트로에 맞춰 채움 ----------
+function statusBlockFrom(ch, vals) {
+  const cfg = statusCfgOf(ch);
+  const v = (g, f) => String(vals?.[`${g}:${f.name}`] ?? '').trim() || f.init?.trim() || (f.type === 'gauge' ? '0%' : '—');
+  const parts = [];
+  if (cfg.bg?.length) parts.push('[배경]\n' + cfg.bg.map(f => `${f.name}: ${v('bg', f)}`).join('\n'));
+  if (cfg.chars?.length) parts.push(`[${ch.name}]\n` + cfg.chars.map(f => `${f.name}: ${v('ch', f)}`).join('\n'));
+  return parts.length ? `\n<status>\n${parts.join('\n')}\n</status>` : '';
+}
+async function genStatusValues(ch, introText) {
+  const cfg = statusCfgOf(ch); const world = worldById(ch.worldId);
+  const fields = [...(cfg.bg || []).map(f => ({ k: 'bg:' + f.name, f })), ...(cfg.chars || []).map(f => ({ k: 'ch:' + f.name, f }))];
+  if (!fields.length) return {};
+  const info = [
+    ['이름', ch.name], ['세계관', [world?.desc, ch.world].filter(Boolean).join('\n').slice(0, 2500)], ['캐릭터 설정', ch.description], ['성격', ch.personality], ['말투', ch.speech], ['공통 상황', ch.scenario],
+  ].filter(([, v]) => String(v || '').trim()).map(([k, v]) => `[${k}]\n${v}`).join('\n\n');
+  const want = fields.map(({ k, f }) => `"${k}": ${f.type === 'gauge' ? '"0~100% 사이 값, 예: 35%"' : '"짧은 값"'}${f.init?.trim() ? ` (기본값: ${f.init.trim()})` : ''}`).join(',\n');
+  const out = await complete('너는 캐릭터 채팅의 상태창 첫 값을 정하는 도우미다. 주어진 캐릭터 설정과 첫 장면을 근거로, 첫 장면 시점에 맞는 구체적인 값을 정한다. 날짜·시간·장소·복장·기분처럼 장면에서 알 수 없는 것은 설정과 분위기에 어울리게 자연스럽게 정한다. 값은 상태창에 그대로 들어가니 짧게(한 줄, 25자 안팎) 쓴다. JSON 객체 하나만 출력한다.',
+    [{ role: 'user', content: sub(`${info}\n\n[첫 장면]\n${introText || '(없음)'}\n\n아래 키를 모두 채운 JSON:\n{\n${want}\n}`, ch) }], 1200);
+  return parseJSONLoose(out);
+}
+function introTextOf(chat, ch) {
+  return chat.messages.slice(0, 8).map(m => `${m.role === 'user' ? '{{user}}' : m.kind === 'narr' ? '(지문)' : ch.name}: ${bodyOf(m.swipes[m.sel])}`).join('\n').slice(0, 4000);
+}
+const _stFilling = new Set();
+async function fillIntroStatus(chat) {
+  if (_stFilling.has(chat.id)) return; _stFilling.add(chat.id);
+  const ch = charById(chat.charId);
+  try {
+    const msg = chat.messages.find(m => m.role === 'assistant' && STATUS_RE.test(m.swipes[m.sel] || ''));
+    if (!ch || !msg) { delete chat.needStatusFill; return; }
+    toast('상태창 처음 값을 채우는 중…');
+    const vals = await genStatusValues(ch, introTextOf(chat, ch));
+    msg.swipes[msg.sel] = bodyOf(msg.swipes[msg.sel]) + statusBlockFrom(ch, vals);
+    delete chat.needStatusFill; await saveChat(chat);
+    if (curChat()?.id === chat.id) renderMsgs(); toast('상태창을 채웠어요');
+  } catch (e) { toast('상태창 채우기 실패: ' + e.message, true); delete chat.needStatusFill; await saveChat(chat); }
+  finally { _stFilling.delete(chat.id); }
+}
 function statusRule(ch) {
   const cfg = statusCfgOf(ch); const lines = [];
   const ex = f => f.type === 'gauge' ? '(0~100%)' : '(값)';
@@ -375,7 +414,7 @@ function renderMain() {
 }
 
 // ================= 채팅 화면 =================
-VIEWS.chat = renderChat;
+VIEWS.chat = m => { renderChat(m); const c = curChat(); if (c?.needStatusFill && !S.gen) fillIntroStatus(c); };
 function applyLook(el, ch) {
   const L = lookOf(ch);
   el.style.setProperty('--u-bub', L.uBub); el.style.setProperty('--c-bub', L.cBub); el.style.setProperty('--txt', L.txt);
@@ -501,7 +540,8 @@ function introMessages(ch, intro) {
 function makeChat(ch, introIdx = 0) {
   const intro = introsOf(ch)[introIdx];
   return { id: uid(), charId: ch.id, title: `${fmtDate(Date.now())} ${intro?.title && introsOf(ch).length > 1 ? intro.title : '대화'}`, createdAt: Date.now(), updatedAt: Date.now(),
-    situation: intro?.situation || '', memory: { summary: '', events: [], upto: 0 }, messages: introMessages(ch, intro) };
+    situation: intro?.situation || '', memory: { summary: '', events: [], upto: 0 }, messages: introMessages(ch, intro),
+    needStatusFill: !!(ch.statusOn && statusCfgOf(ch).showInIntro && ch.statusAutoFill !== false) || undefined };
 }
 async function startNewChat(ch, replace) {
   const intros = introsOf(ch);
@@ -1098,7 +1138,10 @@ VIEWS.char = m => {
     <label class="switch" style="margin-bottom:6px"><input type="checkbox" id="f-statusOn" ${ch.statusOn ? 'checked' : ''}> <b>상태창 사용</b></label>
     <p class="hint" style="margin:0 0 14px 26px">AI가 매 답변 끝에 아래 항목을 갱신해서 붙여요.</p>
     <div class="field"><label for="sf-title">상태창 제목 (선택)</label><input type="text" id="sf-title" value="${esc(sc.title || '')}" placeholder="예: STATUS"></div>
-    <label class="switch" style="margin-bottom:16px"><input type="checkbox" id="sf-intro" ${sc.showInIntro ? 'checked' : ''}> 인트로에 처음 상태창 표시</label>
+    <label class="switch" style="margin-bottom:6px"><input type="checkbox" id="sf-intro" ${sc.showInIntro ? 'checked' : ''}> 인트로에 처음 상태창 표시</label>
+    <label class="switch" style="margin-bottom:4px"><input type="checkbox" id="sf-auto" ${ch.statusAutoFill !== false ? 'checked' : ''}> 새 대화를 열 때 AI가 첫 장면에 맞춰 상태창 채우기</label>
+    <p class="hint" style="margin:0 0 10px 26px">아래 ‘처음 값’을 기본값으로 삼고, 빈 칸은 캐릭터 설정과 인트로를 보고 채워요. API를 한 번 더 써요.</p>
+    <button class="btn sub" style="width:100%;margin-bottom:16px" data-act="sfAiFill">✨ 캐릭터 설정으로 ‘처음 값’ 채우기</button>
     <div class="card"><b>배경 상태</b> <span class="muted">모든 인물 공통 · 맨 위에 한 번만</span>
       <div class="sf-list">${sc.bg.map(f => sfRow(f, 'bg')).join('')}</div>
       <div class="tags">${BG_PRESETS.filter(([n]) => !sc.bg.some(f => f.name === n)).map(([n, i]) => `<button class="tagbtn" data-act="sfAdd" data-grp="bg" data-v="${n}">${i} ${n} +</button>`).join('')}<button class="tagbtn" data-act="sfAdd" data-grp="bg" data-v="">+ 직접 추가</button></div></div>
@@ -1175,6 +1218,7 @@ function readCharForm() {
   d.shortcuts = $$('.shortcut.cs').map(c => { let cmd = $('.s-cmd', c).value.trim().replace(/\s+/g, ''); if (cmd && !cmd.startsWith('/')) cmd = '/' + cmd; return { id: c.dataset.sid, cmd, text: $('.s-text', c).value }; });
   d.resp = { length: segVal('cLength'), pov: segVal('cPov'), tense: segVal('cTense'), action: segVal('cAction'), pace: segVal('cPace'), narration: segVal('cNarr'), active: segVal('cActive'), engine: $('.engine.on')?.dataset.v || '기본' };
   const sfr = grp => $$(`.sf-row[data-grp="${grp}"]`).map(r => ({ id: r.dataset.fid, icon: $('.sf-icon', r).value.trim(), name: $('.sf-name', r).value.trim(), type: $('.sf-type', r).value, init: $('.sf-init', r).value })).filter(f => f.name);
+  d.statusAutoFill = $('#sf-auto').checked;
   d.statusCfg = { title: $('#sf-title').value.trim(), showInIntro: $('#sf-intro').checked, design: $('.design.on')?.dataset.v || 'basic', bg: sfr('bg'), chars: sfr('chars') };
   const keepAv = (list, id) => (list || []).find(x => x.id === id)?.avatar || '';
   d.cast = $$('.card.cast').map(c => ({ id: c.dataset.cid, name: $('.c-name', c).value.trim(), desc: $('.c-desc', c).value, avatar: keepAv(d.cast, c.dataset.cid) }));
@@ -1625,11 +1669,13 @@ const A = {
     c.title = `${fmtDate(Date.now())} ${it.title}`; await saveChat(c); S.chips = null; render(); askUserProfile(ch, c);
   },
   openChat: d => go('chat', { chatId: d.id }),
+  refillStatus: () => { closeSheet(); const c = curChat(); if (c) fillIntroStatus(c); },
   chatMenu: () => {
     const chat = curChat();
     sheet('대화 메뉴', `<div class="list menu">
       <button class="item" data-act="newChatHere">✨ 새 대화 시작</button>
       <button class="item" data-act="chatList" data-id="${chat.charId}">🗂 이 캐릭터의 대화 목록</button>
+      ${charById(chat.charId)?.statusOn && chat.messages.some(m => m.role === 'assistant' && STATUS_RE.test(m.swipes[m.sel] || '')) ? '<button class="item" data-act="refillStatus">📋 첫 상태창 AI로 다시 채우기</button>' : ''}
       <button class="item" data-act="lookSheet">🎨 대화 꾸미기 (테마·색·배경)</button>
       <button class="item" data-act="respSheet">🎚 응답 설정 · 문체</button>
       <button class="item" data-act="memorySheet">🧠 기억 · 사건 기록</button>
@@ -1828,6 +1874,18 @@ const A = {
   cnDel: d => { readCharForm(); S.params.draft.notes = S.params.draft.notes.filter(n => n.id !== d.id); renderMain(); },
   respReset: async () => { const chat = curChat(); delete chat.resp; await saveChat(chat); closeSheet(); toast('캐릭터 기본 스타일로 돌아갔어요'); },
   addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '', blocks: [{ id: uid(), type: 'char', text: '' }] }); renderKeep(); },
+  sfAiFill: async () => {
+    const d = readCharForm(); const empty = $$('.sf-row').filter(r => !$('.sf-init', r).value.trim());
+    const targets = empty.length ? empty : $$('.sf-row');
+    if (!targets.length) return toast('상태창 항목을 먼저 추가해 주세요', true);
+    const btn = $('[data-act=sfAiFill]'); btn.disabled = true; btn.textContent = '채우는 중…';
+    try {
+      const vals = await genStatusValues(d, blocksToMes(d.intros?.[0]?.blocks) || d.intros?.[0]?.mes || '');
+      for (const r of targets) { const k = (r.dataset.grp === 'bg' ? 'bg:' : 'ch:') + $('.sf-name', r).value.trim(); if (vals[k] != null) $('.sf-init', r).value = String(vals[k]); }
+      readCharForm(); toast(empty.length ? '빈 칸을 채웠어요. 저장을 눌러야 반영돼요' : '모든 처음 값을 새로 채웠어요. 저장을 눌러야 반영돼요');
+    } catch (e) { toast('채우기 실패: ' + e.message, true); }
+    btn.disabled = false; btn.textContent = '✨ 캐릭터 설정으로 ‘처음 값’ 채우기';
+  },
   tokInfo: () => {
     readCharForm(); const { rows, total, fixed } = charTokens(S.params.draft); const lim = S.settings.tokenLimit || 0;
     const line = ([n, v, f, mx]) => `<div class="tk-row"><span>${esc(n)}${f ? '' : ' <span class="muted">(그때그때)</span>'}${mx && mx !== v ? `<br><span class="muted">가장 긴 인트로 ${fmtN(mx)}</span>` : ''}</span><b>${fmtN(v)}</b></div>`;
