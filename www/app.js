@@ -65,8 +65,13 @@ const ENGINES = {
   '우울': '가라앉고 쓸쓸한 정서. 느린 호흡과 무거운 침묵, 상실감.',
   '긴장': '스릴러처럼 긴박하게. 짧은 문장, 위협과 선택의 순간을 강조.',
   '달달': '설렘 가득하고 다정하게. 사소한 스킨십과 장난스러운 애정 표현.',
+  '로맨스': '감정선이 따뜻하게 쌓이는 로맨스. 시선, 망설임, 설렘의 순간을 놓치지 않고.',
+  '로판': '화려한 궁정과 귀족 사회의 분위기. 격식 있는 말투와 우아한 묘사.',
+  '사극': '조선 시대 사극체. 고풍스러운 어휘와 존대, 당시의 생활 묘사.',
+  '무협': '강호의 무협체. 초식·내공·문파 같은 표현과 호쾌한 문장.',
+  '호러': '공포 분위기. 불길한 징조, 소리와 어둠의 묘사, 서서히 조여 오는 긴장.',
 };
-const RESP_DEFAULT = { length: '보통', pov: '3인칭', tense: '과거', action: '있음', pace: '자연스럽게', engine: '기본' };
+const RESP_DEFAULT = { length: '보통', pov: '3인칭', tense: '과거', action: '있음', pace: '자연스럽게', engine: '기본', narration: '기본', active: '보통' };
 const STATUS_ICONS = { 날짜: '📅', 시간: '⏰', 장소: '📍', 날씨: '🌤', 복장: '👔', 기분: '💭', 호감도: '💗', 속마음: '💬', 관계: '🤝', 상태: '⚡', 목표: '🎯', 컨디션: '🔋', 위치: '📍', 체력: '❤️', 소지품: '🎒' };
 const WIZ_TAGS = {
   성격: ['츤데레', '다정한', '무뚝뚝한', '능글맞은', '집착하는', '차가운', '장난스러운', '순진한', '소심한', '오만한', '까칠한', '허당', '연하', '연상'],
@@ -93,7 +98,8 @@ const charById = id => S.chars.find(c => c.id === id);
 const chatById = id => S.chats.find(c => c.id === id);
 const curChat = () => chatById(S.params.chatId);
 const persona = () => S.personas.find(p => p.id === S.settings.activePersona) || null;
-const userName = () => persona()?.name || '나';
+const userName = () => S.ctxUser?.name || persona()?.name || '나';
+const userObj = () => S.ctxUser ? { ...S.ctxUser, avatar: S.ctxUser.avatar || persona()?.avatar } : (persona() || { name: '나' });
 const isFinePointer = matchMedia('(pointer:fine)').matches;
 const notes = () => S.settings.notes || DEFAULT_NOTES;
 const shortcuts = () => S.settings.shortcuts || DEFAULT_SHORTCUTS;
@@ -104,28 +110,118 @@ function sub(text, ch) {
   const c = ch?.name || '캐릭터', u = userName();
   return String(text || '').replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, c).replace(/\{\{user\}\}|<USER>/gi, u);
 }
-// 상태창: 답변 끝의 <status>…</status> 블록
+// 상태창: 답변 끝의 <status>…</status> 블록 — [배경] / [인물 이름] 구역으로 나뉨
 const STATUS_RE = /<status>([\s\S]*?)(?:<\/status>|$)/i;
+function parseStatusBlock(inner) {
+  const secs = []; let cur = null;
+  for (let l of String(inner).split('\n')) {
+    l = l.trim().replace(/^[-•*]\s*/, ''); if (!l) continue;
+    const h = l.match(/^\[(.+)\]$/); if (h) { cur = { title: h[1].trim(), rows: [] }; secs.push(cur); continue; }
+    const i = l.search(/[:：]/);
+    if (i > 0) { if (!cur) { cur = { title: '', rows: [] }; secs.push(cur); } cur.rows.push([l.slice(0, i).trim(), l.slice(i + 1).trim()]); }
+  }
+  return secs.filter(s => s.rows.length);
+}
 function splitStatus(text) {
   text = String(text || '');
   const m = text.match(STATUS_RE);
   if (!m) return { body: text.replace(/<[a-z/]{0,7}$/i, '').trimEnd(), status: null };
   const body = (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trim();
-  const rows = m[1].split('\n').map(l => l.trim().replace(/^[-•*]\s*/, '')).filter(Boolean).map(l => {
-    const i = l.search(/[:：]/); return i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] : null;
-  }).filter(Boolean);
-  return { body, status: rows.length ? rows : null };
+  const secs = parseStatusBlock(m[1]);
+  return { body, status: secs.length ? secs : null };
 }
 const bodyOf = t => splitStatus(t).body;
+const statusText = secs => secs.map(s => (s.title ? `[${s.title}]\n` : '') + s.rows.map(([k, v]) => `${k}: ${v}`).join('\n')).join('\n');
+
+const STATUS_DESIGNS = { basic: '기본', modern: '모던', phone: '폰 화면', note: '노트', counsel: '상담 기록지', fantasy: '판타지', system: '시스템 창', monitor: '환자 모니터', paper: '신문', messenger: '메신저' };
+const BG_PRESETS = [['목표', '🎯', 'text'], ['다음 일정', '📅', 'text'], ['장소', '📍', 'text'], ['날짜', '🗓', 'text'], ['시간', '⏰', 'text'], ['날씨', '🌤', 'text']];
+const CH_PRESETS = [['호감도', '💗', 'gauge'], ['상태', '⚡', 'text'], ['속마음', '💭', 'text'], ['관계', '🤝', 'text'], ['복장', '👔', 'text'], ['컨디션', '🔋', 'gauge'], ['기분', '😊', 'text'], ['위치', '📍', 'text']];
+function statusCfgOf(ch) {
+  if (ch?.statusCfg) return ch.statusCfg;
+  const names = String(ch?.statusFields || '날짜, 시간, 장소, 복장, 기분, 호감도').split(',').map(s => s.trim()).filter(Boolean);
+  return { title: '', showInIntro: false, design: 'basic', bg: [], chars: names.map(n => ({ id: uid(), name: n, icon: STATUS_ICONS[n] || '', type: /호감|컨디션|체력|%/.test(n) ? 'gauge' : 'text', init: '' })) };
+}
+function statusHTML(secs, ch, designOverride) {
+  if (!secs) return '';
+  const cfg = statusCfgOf(ch); const design = designOverride || cfg.design || 'basic';
+  const meta = {}; for (const f of [...(cfg.bg || []), ...(cfg.chars || [])]) meta[f.name] = f;
+  const row = ([k, v]) => {
+    const f = meta[k] || {}; const icon = f.icon || STATUS_ICONS[k] || '•';
+    const num = String(v).match(/^\s*(-?\d+(?:\.\d+)?)\s*%?\s*$/);
+    if ((f.type === 'gauge' || /%\s*$/.test(v)) && num) {
+      const p = Math.max(0, Math.min(100, +num[1]));
+      return `<div class="st-row g"><span class="st-k">${esc(icon)} ${esc(k)}</span><span class="st-bar"><i style="width:${p}%"></i></span><span class="st-num">${p}%</span></div>`;
+    }
+    return `<div class="st-row"><span class="st-k">${esc(icon)} ${esc(k)}</span><span class="st-v">${esc(v)}</span></div>`;
+  };
+  return `<div class="status d-${design}">${design === 'phone' ? '<div class="st-phone-top"><span>9:41</span><span>●●●</span></div>' : ''}${cfg.title ? `<div class="st-title">${esc(cfg.title)}</div>` : ''}${secs.map(s => `<div class="st-sec ${s.title === '배경' ? 'bg' : ''}">${s.title && s.title !== '배경' ? `<div class="st-h">◆ ${esc(s.title)}</div>` : ''}${s.rows.map(row).join('')}</div>`).join('')}</div>`;
+}
+function initialStatusBlock(ch) {
+  const cfg = statusCfgOf(ch);
+  const val = f => f.init?.trim() || (f.type === 'gauge' ? '0%' : '—');
+  const parts = [];
+  if (cfg.bg?.length) parts.push('[배경]\n' + cfg.bg.map(f => `${f.name}: ${val(f)}`).join('\n'));
+  if (cfg.chars?.length) parts.push(`[${ch.name}]\n` + cfg.chars.map(f => `${f.name}: ${val(f)}`).join('\n'));
+  return parts.length ? `\n<status>\n${parts.join('\n')}\n</status>` : '';
+}
+function statusRule(ch) {
+  const cfg = statusCfgOf(ch); const lines = [];
+  const ex = f => f.type === 'gauge' ? '(0~100%)' : '(값)';
+  if (cfg.bg?.length) lines.push('[배경]', ...cfg.bg.map(f => `${f.name}: ${ex(f)}`));
+  if (cfg.chars?.length) lines.push('[{{char}}]', ...cfg.chars.map(f => `${f.name}: ${ex(f)}`));
+  if (!lines.length) return '';
+  return `매 답변의 맨 끝에 아래 형식의 상태창을 반드시 붙여. 이야기 흐름에 맞게 값을 갱신하고, 수치 항목은 숫자와 %로 써. 상태창 밖에는 아무것도 덧붙이지 마.${(ch.cast || []).length ? '\n장면에 함께 있는 다른 등장인물이 있으면 그 인물의 [이름] 구역도 캐릭터 항목과 같은 형식으로 추가해.' : ''}\n<status>\n${lines.join('\n')}\n</status>`;
+}
+
+// 리치카드: <card type="..." ...>본문</card>
+const CARD_TYPES = { messenger: '메신저', notice: '알림', sns: 'SNS', letter: '편지', board: '게시판' };
+const CARD_RE = /<card\s+([^>]*)>([\s\S]*?)(<\/card>|$)/gi;
+const IMG_RE = /<img:([^>\n]+)>/g;
+const cardAttrs = s => { const o = {}; String(s).replace(/(\w+)\s*=\s*"([^"]*)"/g, (_, k, v) => { o[k] = v; }); return o; };
+function richHTML(a, body, ch) {
+  const t = a.type, lines = String(body).trim().split('\n').map(l => l.trim()).filter(Boolean);
+  const comments = lines.filter(l => /^ㄴ/.test(l)), main = lines.filter(l => !/^ㄴ/.test(l));
+  const cm = comments.length ? `<div class="rc-cm">${comments.map(l => `<div>${escT(l.replace(/^ㄴ\s*/, ''))}</div>`).join('')}</div>` : '';
+  if (t === 'messenger') return `<div class="rc rc-msg"><div class="rc-head">💬 ${esc(a.title || '메신저')}</div>${main.map(l => { const i = l.search(/[:：]/); const who = i > 0 ? l.slice(0, i).trim() : ''; const txt = i > 0 ? l.slice(i + 1).trim() : l; const me = who && ch && who === ch.name; return `<div class="rc-line ${me ? 'me' : ''}">${!me && who ? `<b>${escT(who)}</b>` : ''}<span>${escT(txt)}</span></div>`; }).join('')}</div>`;
+  if (t === 'notice') return `<div class="rc rc-noti"><div class="rc-app">🔔 ${esc(a.app || '알림')}<span>${esc(a.time || '지금')}</span></div><div>${escT(main.join('\n')).replace(/\n/g, '<br>')}</div></div>`;
+  if (t === 'sns') return `<div class="rc rc-sns"><div class="rc-user"><span class="rc-pf">${esc((a.user || '?')[0])}</span><b>${esc(a.user || '익명')}</b></div><div class="rc-body">${escT(main.join('\n')).replace(/\n/g, '<br>')}</div><div class="rc-act">♡ ${esc(a.likes || '')}  💬 ${comments.length}</div>${cm}</div>`;
+  if (t === 'letter') return `<div class="rc rc-letter">${a.to ? `<div class="rc-to">${esc(a.to)}에게</div>` : ''}<div class="rc-body">${escT(main.join('\n')).replace(/\n/g, '<br>')}</div>${a.from ? `<div class="rc-from">— ${esc(a.from)}</div>` : ''}</div>`;
+  if (t === 'board') return `<div class="rc rc-board"><div class="rc-bt">${esc(a.title || '제목 없음')}</div><div class="rc-meta">${esc(a.user || '익명')} · 조회 ${Math.floor(Math.random() * 900 + 100)}</div><div class="rc-body">${escT(main.join('\n')).replace(/\n/g, '<br>')}</div>${cm}</div>`;
+  return `<div class="rc">${escT(body)}</div>`;
+}
+// 본문 렌더: 카드 · 상황별 이미지 · 화자 표시(이름 | 대사) 처리 후 서식 적용
+function fmtRich(text, ch) {
+  const out = []; let last = 0; let m; CARD_RE.lastIndex = 0;
+  text = String(text || '');
+  while ((m = CARD_RE.exec(text))) {
+    if (m.index > last) out.push(fmtLines(text.slice(last, m.index), ch));
+    out.push(m[3] ? richHTML(cardAttrs(m[1]), m[2], ch) : '<div class="rc rc-loading">카드 작성 중…</div>');
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(fmtLines(text.slice(last), ch));
+  return out.join('');
+}
+function fmtLines(t, ch) {
+  const cast = ch ? [ch, ...(ch.cast || [])] : [];
+  const imgs = ch?.images || [];
+  return t.split('\n').map(line => {
+    const im = line.match(/^\s*<img:([^>]+)>\s*$/);
+    if (im) { const g = imgs.find(x => x.tag.trim() === im[1].trim()); return g ? `<img class="sit-img" src="${esc(g.img)}" alt="${esc(g.tag)}">` : ''; }
+    line = line.replace(IMG_RE, '');
+    if (cast.length > 1) {
+      const sm = line.match(/^\s*([^|｜:：*"]{1,20}?)\s*[|｜]\s*(.+)$/);
+      const who = sm && cast.find(c => c.name === sm[1].trim());
+      if (who) return `<span class="spk">${avatar(who, 'xs')}<b>${esc(who.name)}</b></span> ${fmt(sm[2])}`;
+    }
+    return fmt(line);
+  }).join('<br>').replace(/^(<br>)+|(<br>)+$/g, '');
+}
+const plainOf = t => String(t || '').replace(CARD_RE, (_, a, b) => `[${CARD_TYPES[cardAttrs(a).type] || '카드'}] ${String(b).trim()}`).replace(IMG_RE, '').trim();
 function fmt(t) {
   let s = escT(t);
   s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>').replace(/\*([^*\n]+?)\*/g, '<em>$1</em>');
   s = s.replace(/("[^"\n]*"|“[^”\n]*”)/g, '<span class="q">$1</span>');
   return s.replace(/\n/g, '<br>');
-}
-function statusHTML(rows) {
-  if (!rows) return '';
-  return `<div class="status">${rows.map(([k, v]) => `<div class="st-row"><span class="st-k">${STATUS_ICONS[k] || '•'} ${esc(k)}</span><span class="st-v">${esc(v)}</span></div>`).join('')}</div>`;
 }
 function avatar(obj, cls = '') {
   if (obj?.avatar) return `<div class="av ${cls}"><img src="${esc(obj.avatar)}" alt=""></div>`;
@@ -164,6 +260,9 @@ async function saveBlob(name, blob) {
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
 }
 const download = (name, text, type = 'application/json') => saveBlob(name, new Blob([text], { type }));
+function pickFiles(accept) {
+  return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = true; i.onchange = () => res([...i.files]); i.click(); });
+}
 function pickFile(accept) {
   return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); });
 }
@@ -207,7 +306,9 @@ const I = {
 };
 
 // ================= 내비게이션 =================
+function stopBgm() { if (S.audio) { S.audio.pause(); S.audio = null; } S.bgmChar = null; }
 function go(view, params = {}) {
+  if (view !== 'chat' && view !== 'phone') { S.ctxUser = null; }
   S.stack.push({ view: S.view, params: S.params });
   S.view = view; S.params = params; S.selMsg = null; S.editMsg = null; S.capture = null; S.chips = null;
   history.pushState({ d: S.stack.length }, '');
@@ -219,6 +320,8 @@ window.addEventListener('popstate', () => {
   if (S.capture) { S.capture = null; renderChat($('#main')); return; } // 캡처 모드만 종료
   const p = S.stack.pop();
   if (p) { S.view = p.view; S.params = p.params; } else { S.view = 'home'; S.params = {}; }
+  if (S.view !== 'chat' && S.view !== 'phone') S.ctxUser = null;
+  if (S.view === 'home') stopBgm();
   S.selMsg = null; S.editMsg = null; S.capture = null; S.chips = null; render();
 });
 
@@ -285,11 +388,13 @@ function isDark(hex) { const h = String(hex || '').replace('#', ''); if (h.lengt
 function renderChat(m) {
   const chat = curChat(); if (!chat) { navBack(); return; }
   const ch = charById(chat.charId);
+  S.ctxUser = chat.userProfile || null;
+  if (S.bgmChar && S.bgmChar !== ch.id) stopBgm();
   const cap = S.capture;
   const head = cap
     ? bar(`${cap.ids.size}개 선택됨`, `<button class="btn sm ghost" data-act="capAll">전체</button><button class="btn sm" data-act="capNext" ${cap.ids.size ? '' : 'disabled'}>다음</button>`)
     : bar(`<span class="row" style="flex-wrap:nowrap;gap:10px;cursor:pointer" data-act="editChar" data-id="${ch.id}">${avatar(ch, 'sm')}<span style="overflow:hidden;text-overflow:ellipsis">${esc(ch.name)}</span></span>`,
-      `<button class="ib" data-act="chatMenu" aria-label="대화 메뉴">${I.more}</button>`);
+      `${ch.bgm?.data ? `<button class="ib" data-act="bgm" aria-label="배경음악" title="배경음악">${S.bgmChar === ch.id ? '⏸' : '🎵'}</button>` : ''}<button class="ib" data-act="chatMenu" aria-label="대화 메뉴">${I.more}</button>`);
   m.innerHTML = `${head}
   <div class="scroll chatbg" id="chatScroll"><div class="msgs" id="msgs"></div></div>
   ${cap ? '<div class="composer"><div class="muted" style="text-align:center">캡처할 메시지를 눌러 고르세요</div></div>' : `<div class="composer">
@@ -307,7 +412,7 @@ function renderMsgs(scroll) {
   const ch = charById(chat.charId); const p = persona(); const cap = S.capture;
   const lastIdx = chat.messages.length - 1;
   box.innerHTML = chat.messages.map((msg, i) => {
-    const isA = msg.role === 'assistant', who = isA ? ch : (p || { name: userName() });
+    const isA = msg.role === 'assistant', who = isA ? ch : userObj();
     const raw = msg.swipes[msg.sel] ?? '';
     const { body, status } = isA ? splitStatus(raw) : { body: raw, status: null };
     const typing = S.gen && S.gen.msgId === msg.id;
@@ -317,8 +422,8 @@ function renderMsgs(scroll) {
       bodyHTML = `<div class="editbox"><textarea id="editTa" rows="7">${escT(raw)}</textarea>
         <div class="acts" style="margin-top:6px"><button data-act="saveEdit" data-id="${msg.id}">저장</button><button data-act="cancelEdit">취소</button></div></div>`;
     } else {
-      bodyHTML = `<div class="bub ${typing ? 'typing' : ''} ${ooc ? 'ooc' : ''}" id="b-${msg.id}" data-act="${cap ? 'capToggle' : 'selMsg'}" data-id="${msg.id}">${fmt(sub(body, ch)) || (typing ? '' : '<span class="muted">(빈 메시지)</span>')}</div>`
-        + `<div id="st-${msg.id}">${typing ? '' : statusHTML(status)}</div>`;
+      bodyHTML = `<div class="bub ${typing ? 'typing' : ''} ${ooc ? 'ooc' : ''}" id="b-${msg.id}" data-act="${cap ? 'capToggle' : 'selMsg'}" data-id="${msg.id}">${(isA ? fmtRich(sub(body, ch), ch) : fmt(sub(body, ch))) || (typing ? '' : '<span class="muted">(빈 메시지)</span>')}</div>`
+        + `<div id="st-${msg.id}">${typing ? '' : statusHTML(status, ch)}</div>`;
     }
     let tools = '';
     if (!cap && !S.gen) {
@@ -340,7 +445,7 @@ function renderChips() {
   let html = '';
   if (inp.startsWith('/') && !inp.includes(' ') && !inp.includes('\n')) {
     const q = inp.toLowerCase();
-    const list = [...BUILTIN_CMDS, ...shortcuts()].filter(s => s.cmd.toLowerCase().startsWith(q));
+    const list = [...BUILTIN_CMDS, ...(ch?.shortcuts || []), ...shortcuts()].filter(s => s.cmd && s.cmd.toLowerCase().startsWith(q));
     html = list.map(s => `<button class="chip cmd" data-act="pickCmd" data-v="${esc(s.cmd)}"><b>${esc(s.cmd)}</b> <span>${esc(sub(s.text, ch)).slice(0, 40)}</span></button>`).join('');
   } else if (S.chips?.loading) html = `<span class="chip ghost">${loading('추천 답변 만드는 중')}</span>`;
   else if (S.chips?.list) html = S.chips.list.map((t, i) => `<button class="chip" data-act="useChip" data-i="${i}">${esc(t)}</button>`).join('') + `<button class="chip ghost" data-act="closeChips" aria-label="닫기">✕</button>`;
@@ -367,7 +472,7 @@ function makeChat(ch, introIdx = 0) {
   const intro = introsOf(ch)[introIdx];
   return { id: uid(), charId: ch.id, title: `${fmtDate(Date.now())} ${intro?.title && introsOf(ch).length > 1 ? intro.title : '대화'}`, createdAt: Date.now(), updatedAt: Date.now(),
     situation: intro?.situation || '', memory: { summary: '', events: [], upto: 0 },
-    messages: intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim()], sel: 0, t: Date.now() }] : [] };
+    messages: intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim() + (ch.statusOn && statusCfgOf(ch).showInIntro ? initialStatusBlock(ch) : '')], sel: 0, t: Date.now() }] : [] };
 }
 async function startNewChat(ch, replace) {
   const intros = introsOf(ch);
@@ -380,6 +485,12 @@ async function startNewChat(ch, replace) {
 async function createChat(ch, idx, replace) {
   const c = makeChat(ch, idx); S.chats.push(c); await saveChat(c);
   if (replace) { S.params = { chatId: c.id }; S.chips = null; render(); } else go('chat', { chatId: c.id });
+  askUserProfile(ch, c);
+}
+function askUserProfile(ch, c) {
+  const ps = (ch.userProfiles || []).filter(x => x.name?.trim());
+  if (!ps.length) return;
+  sheet('어떤 나로 시작할까요?', `<div class="list">${ps.map(x => `<button class="item" data-act="pickProfile" data-c="${c.id}" data-id="${x.id}">${avatar(x, 'sm')}<div class="tx"><div class="t">${esc(x.name)}</div><div class="s">${esc(x.desc || '')}</div></div></button>`).join('')}<button class="item" data-act="pickProfile" data-c="${c.id}" data-id="">${avatar(persona() || { name: '나' }, 'sm')}<div class="tx"><div class="t">내 페르소나 그대로 (${esc(persona()?.name || '나')})</div></div></button></div>`);
 }
 
 // ---------- 전송 / 생성 ----------
@@ -387,7 +498,7 @@ function expandShortcut(text, ch) {
   const m = text.match(/^(\/\S+)\s*([\s\S]*)$/); if (!m) return { text };
   const cmd = m[1];
   if (cmd === '/요약') return { builtin: 'summary' };
-  const sc = shortcuts().find(s => s.cmd === cmd);
+  const sc = [...(ch?.shortcuts || []), ...shortcuts()].find(s => s.cmd === cmd);
   if (!sc) return { text };
   return { text: sub(sc.text, ch) + (m[2].trim() ? '\n' + m[2].trim() : '') };
 }
@@ -427,7 +538,7 @@ async function generate(chat, msg) {
       const el = $('#b-' + msg.id);
       if (el) {
         const near = sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140;
-        el.innerHTML = fmt(sub(splitStatus(out).body, ch));
+        el.innerHTML = fmtRich(sub(splitStatus(out).body, ch), ch);
         if (near) sc.scrollTop = sc.scrollHeight;
       }
     }
@@ -478,6 +589,8 @@ function respRules(r) {
   out.push(r.tense === '현재' ? '- 시제: 현재형(~한다)으로 서술.' : '- 시제: 과거형(~했다)으로 서술.');
   if (r.action === '없음') out.push('- 행동 지문 없이 대사 위주로 써.');
   out.push({ 빠르게: '- 전개: 사건을 적극적으로 빠르게 진행해.', 느리게: '- 전개: 한 장면을 천천히, 감정과 묘사를 깊게.' }[r.pace] || '');
+  out.push({ '대사 위주': '- 나레이션은 최소로 하고 대사 위주로 써.', '나레이션 없음': '- 나레이션 없이 대사와 아주 짧은 행동만 써.' }[r.narration] || '');
+  out.push({ 높음: '- {{char}}가 먼저 제안하고 사건을 일으키며 장면을 적극적으로 이끈다.', 낮음: '- {{user}}의 행동에 반응하는 쪽으로, 먼저 크게 이끌지 않는다.' }[r.active] || '');
   if (ENGINES[r.engine]) out.push(`- 문체(${r.engine}): ${ENGINES[r.engine]}`);
   return out.filter(Boolean).join('\n');
 }
@@ -492,8 +605,11 @@ function buildPrompt(chat, uptoIdx, task = false) {
   const lore = activeLore(ch, hist);
   const mem = chat.memory || {};
   const sec = (title, body) => body && String(body).trim() ? `[${title}]\n${String(body).trim()}\n` : '';
-  const fields = String(ch.statusFields || '').split(',').map(s => s.trim()).filter(Boolean);
-  const useStatus = !task && ch.statusOn && fields.length;
+  const sRule = !task && ch.statusOn ? statusRule(ch) : '';
+  const useStatus = !!sRule;
+  const up = chat.userProfile || (p ? { name: p.name, desc: p.desc } : null);
+  const cards = Object.entries(ch.richCards || {}).filter(([, v]) => v).map(([k]) => k);
+  const imgTags = (ch.images || []).map(x => x.tag.trim()).filter(Boolean);
   const prevSt = useStatus ? latestStatus(hist) : null;
   const enabledNotes = [...notes(), ...(ch.notes || [])].filter(n => n.on !== false && n.content?.trim());
   const system = sub([
@@ -502,15 +618,18 @@ function buildPrompt(chat, uptoIdx, task = false) {
     sec('{{char}} 성격', ch.personality),
     sec('{{char}} 말투', ch.speech),
     sec('상황/시나리오', [ch.scenario, chat.situation].filter(Boolean).join('\n')),
-    sec('{{user}} 정보', p ? `이름: ${p.name}\n${p.desc || ''}` : ''),
+    sec('{{user}} 정보', up ? `이름: ${up.name}\n${up.desc || ''}` : ''),
+    sec('등장인물 ({{char}} 외에 필요할 때 등장시켜 직접 연기한다)', (ch.cast || []).map(c => `- ${c.name}: ${c.desc || ''}`).join('\n') + ((ch.cast || []).length ? '\n여러 인물이 말하는 장면에서는 대사 줄 앞에 "이름 | "를 붙여 누가 말하는지 표시한다.' : '')),
     sec('세계관 정보', lore.map(e => e.content.trim()).join('\n\n')),
     sec('지금까지의 줄거리 요약', mem.summary),
     sec('주요 사건 기록', (mem.events || []).slice(-30).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     sec('예시 대화 (문체 참고용, 그대로 반복하지 말 것)', ch.examples),
     sec('진행 지침', [st.globalPrompt, ch.extra, task ? '' : respRules(r)].filter(s => s && s.trim()).join('\n')),
     sec('유저노트 (반드시 지킬 것)', enabledNotes.map(n => `- ${n.content}`).join('\n')),
-    useStatus ? sec('상태창 규칙', `매 답변의 맨 끝에 아래 형식의 상태창을 반드시 붙여. 이야기 흐름에 맞게 값을 갱신하고, 상태창 밖에는 아무것도 덧붙이지 마.\n<status>\n${fields.map(f => `${f}: (값)`).join('\n')}\n</status>`) : '',
-    prevSt ? sec('직전 상태창', prevSt.map(([k, v]) => `${k}: ${v}`).join('\n')) : '',
+    !task && cards.length ? sec('리치카드', `문자·알림·SNS·편지·게시판 글이 이야기 속에 실제로 등장하는 순간에만, 답변 중간에 아래 형식의 카드를 넣을 수 있다. 한 답변에 최대 1개, 남발하지 말 것.\n${cards.map(k => ({ messenger: '<card type="messenger" title="대화방 이름">이름: 메시지\n이름: 메시지</card>', notice: '<card type="notice" app="앱 이름" time="시간">알림 내용</card>', sns: '<card type="sns" user="계정 이름" likes="좋아요 수">게시글 본문\nㄴ 닉네임: 댓글</card>', letter: '<card type="letter" from="보내는 사람" to="받는 사람">편지 본문</card>', board: '<card type="board" title="글 제목" user="작성자">본문\nㄴ 닉네임: 댓글</card>' }[k])).join('\n')}`) : '',
+    !task && imgTags.length ? sec('상황별 이미지', `장면이 아래 태그와 잘 맞을 때만, 그 위치에 <img:태그> 를 한 줄로 넣어 이미지를 보여줄 수 있다 (한 답변에 최대 1개). 사용 가능한 태그: ${imgTags.join(', ')}`) : '',
+    useStatus ? sec('상태창 규칙', sRule) : '',
+    prevSt ? sec('직전 상태창', statusText(prevSt)) : '',
   ].join('\n'), ch).trim();
   const recent = hist.slice(-Math.max(2, st.contextCount));
   const maxTokens = r.length === '길게' ? Math.max(st.maxTokens, 2500) : st.maxTokens;
@@ -694,7 +813,7 @@ function renderCapture(opts) {
   // 블록 만들기
   const blocks = msgs.map(m => {
     const isU = m.role === 'user', name = isU ? userName() : ch.name;
-    let text = sub(isU ? m.swipes[m.sel] : bodyOf(m.swipes[m.sel]), ch).trim();
+    let text = sub(isU ? m.swipes[m.sel] : plainOf(bodyOf(m.swipes[m.sel])), ch).trim();
     if (opts.format === '대본') text = text; // 이름은 따로 그림
     return { isU, name, runs: capRuns(text) };
   });
@@ -831,47 +950,73 @@ const CHAR_FIELDS2 = [
 const fieldHTML = (ch) => ([k, label, type, hint, rows]) => `<div class="field"><label for="f-${k}">${label}</label>
   ${type === 'text' ? `<input type="text" id="f-${k}" value="${esc(ch[k] || '')}">` : `<textarea id="f-${k}" rows="${rows}">${escT(ch[k] || '')}</textarea>`}
   ${hint ? `<span class="hint">${esc(hint)}</span>` : ''}</div>`;
-const CHAR_TABS = ['정보', '인트로', '스타일', '로어북', '유저노트'];
+const CHAR_TABS = ['정보', '인트로', '스타일', '상태창', '로어북', '고급', '노트'];
+const sfRow = (f, grp) => `<div class="sf-row" data-grp="${grp}" data-fid="${f.id}">
+  <input type="text" class="sf-icon" value="${esc(f.icon || '')}" maxlength="2" aria-label="아이콘">
+  <input type="text" class="sf-name" value="${esc(f.name)}" placeholder="항목 이름">
+  <select class="sf-type" aria-label="종류"><option value="text" ${f.type !== 'gauge' ? 'selected' : ''}>글</option><option value="gauge" ${f.type === 'gauge' ? 'selected' : ''}>수치 %</option></select>
+  <input type="text" class="sf-init" value="${esc(f.init || '')}" placeholder="처음 값">
+  <button class="ib" data-act="sfDel" data-id="${f.id}" aria-label="항목 삭제">✕</button></div>`;
+function statusPreview(ch) {
+  const cfg = statusCfgOf(ch); const v = f => f.init?.trim() || (f.type === 'gauge' ? '15%' : '—');
+  const secs = []; if (cfg.bg.length) secs.push({ title: '배경', rows: cfg.bg.map(f => [f.name, v(f)]) });
+  if (cfg.chars.length) secs.push({ title: ch.name || '캐릭터', rows: cfg.chars.map(f => [f.name, v(f)]) });
+  return secs.length ? statusHTML(secs, ch) : '<div class="muted">항목을 추가하면 미리보기가 보여요.</div>';
+}
 VIEWS.char = m => {
   const isNew = !S.params.id; const ch = isNew ? (S.params.draft || (S.params.draft = { name: '' })) : (S.params.draft || (S.params.draft = clone(charById(S.params.id) || {})));
   if (!isNew && !charById(S.params.id)) { navBack(); return; }
   if (!ch.intros) ch.intros = clone(introsOf(ch)).map(x => ({ ...x, id: x.id || uid() }));
   if (!ch.intros.length) ch.intros.push({ id: uid(), title: '기본 인트로', situation: '', mes: '' });
-  ch.lore = ch.lore || []; ch.notes = ch.notes || [];
-  const r = { ...RESP_DEFAULT, ...(ch.resp || {}) };
+  ch.lore = ch.lore || []; ch.notes = ch.notes || []; ch.shortcuts = ch.shortcuts || []; ch.cast = ch.cast || []; ch.userProfiles = ch.userProfiles || []; ch.images = ch.images || [];
+  ch.richCards = ch.richCards || {};
+  if (!ch.statusCfg) ch.statusCfg = ch.statusFields ? clone(statusCfgOf(ch)) : { title: '', showInIntro: true, design: 'basic', bg: BG_PRESETS.slice(0, 3).map(([n, i, t]) => ({ id: uid(), name: n, icon: i, type: t, init: '' })), chars: CH_PRESETS.slice(0, 5).map(([n, i, t]) => ({ id: uid(), name: n, icon: i, type: t, init: n === '호감도' ? '15%' : '' })) };
+  const r = { ...RESP_DEFAULT, ...(ch.resp || {}) }; const sc = ch.statusCfg;
   const tab = S.params.tab || '정보';
   const lores = S.lores.filter(b => !b.global);
   const pane = (name, html) => `<section class="ctab ${tab === name ? 'on' : ''}" data-tab="${name}">${html}</section>`;
+  const badge = n => n ? ` <span class="cnt">${n}</span>` : '';
   m.innerHTML = `${bar(isNew ? '새 캐릭터' : '캐릭터 수정', `<button class="btn sm" data-act="saveChar">저장</button>`)}
-  <div class="tabs">${CHAR_TABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-act="charTab" data-v="${t}">${t}${t === '로어북' && ch.lore.length ? ` <span class="cnt">${ch.lore.length}</span>` : ''}${t === '유저노트' && ch.notes.length ? ` <span class="cnt">${ch.notes.length}</span>` : ''}</button>`).join('')}</div>
+  <div class="tabs">${CHAR_TABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-act="charTab" data-v="${t}">${t}${t === '로어북' ? badge(ch.lore.length) : t === '노트' ? badge(ch.notes.length + ch.shortcuts.length) : t === '상태창' && ch.statusOn ? ' <span class="cnt">ON</span>' : ''}</button>`).join('')}</div>
   <div class="scroll" id="charScroll"><div class="form-wrap pad">
   ${pane('정보', `
     <div class="hero"><div id="avPrev">${avatar({ name: ch.name, avatar: ch.avatar }, 'lg')}</div>
       <div class="row"><button class="btn sm sub" data-act="pickAvatar">이미지 선택</button>${ch.avatar ? '<button class="btn sm ghost" data-act="clearAvatar">이미지 삭제</button>' : ''}</div></div>
-    ${CHAR_FIELDS.filter(f => f[0] !== 'scenario').map(fieldHTML(ch)).join('')}`)}
+    ${CHAR_FIELDS.filter(f => f[0] !== 'scenario').map(fieldHTML(ch)).join('')}
+    <div class="field"><label for="f-tags">장르 · 해시태그</label><input type="text" id="f-tags" value="${esc(ch.tags || '')}" placeholder="예: 로맨스, 현대물, 아이돌"><span class="hint">목록에서 캐릭터를 구분하는 용도예요. 프롬프트에는 들어가지 않아요.</span></div>`)}
   ${pane('인트로', `
     ${fieldHTML(ch)(CHAR_FIELDS.find(f => f[0] === 'scenario'))}
     <div class="sec0">인트로 <span class="muted">— 여러 개면 새 대화를 열 때 골라서 시작해요</span></div>
     ${ch.intros.map(it => `<div class="card intro" data-iid="${it.id}">
       <div class="row" style="margin-bottom:8px"><input type="text" class="i-title grow" value="${esc(it.title)}" placeholder="인트로 제목 (예: 비 오는 밤의 재회)">${ch.intros.length > 1 ? `<button class="btn sm danger" data-act="delIntro" data-id="${it.id}">삭제</button>` : ''}</div>
       <div class="field"><label>이 인트로의 상황 (선택)</label><textarea class="i-sit" rows="2" placeholder="이 시작에만 해당하는 상황 설명">${escT(it.situation)}</textarea></div>
-      <div class="field" style="margin:0"><label>첫 메시지</label><textarea class="i-mes" rows="5">${escT(it.mes)}</textarea></div></div>`).join('')}
+      <div class="field" style="margin:0"><label>첫 메시지</label><textarea class="i-mes" rows="5" placeholder="*나레이션은 별표 안에* &quot;대사는 큰따옴표 안에&quot;">${escT(it.mes)}</textarea></div></div>`).join('')}
     <button class="btn sub" style="width:100%;margin-bottom:16px" data-act="addIntro">${I.plus} 인트로 추가</button>
     <div class="field"><label for="f-startChoices">시작 선택지 (선택)</label><textarea id="f-startChoices" rows="3" placeholder="한 줄에 하나씩. 대화 시작 때 버튼으로 보여요.">${escT(ch.startChoices || '')}</textarea><span class="hint">예: *모른 척 지나간다* / "오랜만이야." / 우산을 씌워준다</span></div>`)}
   ${pane('스타일', `
-    <p class="muted">이 캐릭터와 대화할 때의 기본값이에요. 대화 중에 메뉴 → 응답 설정에서 그 대화만 따로 바꿀 수도 있어요.</p>
+    <p class="muted">이 캐릭터와 대화할 때의 기본값이에요. 대화 중 메뉴 → 응답 설정에서 그 대화만 따로 바꿀 수도 있어요.</p>
     <div class="field"><label>응답 길이</label>${seg('cLength', ['짧게', '보통', '길게'], r.length)}</div>
     <div class="field"><label>시점</label>${seg('cPov', ['1인칭', '2인칭', '3인칭'], r.pov)}</div>
     <div class="field"><label>시제</label>${seg('cTense', ['과거', '현재'], r.tense)}</div>
     <div class="field"><label>행동 지문</label>${seg('cAction', ['있음', '없음'], r.action)}</div>
     <div class="field"><label>전개 속도</label>${seg('cPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
+    <div class="field"><label>나레이션</label>${seg('cNarr', ['기본', '대사 위주', '나레이션 없음'], r.narration)}</div>
+    <div class="field"><label>능동성</label>${seg('cActive', ['낮음', '보통', '높음'], r.active)}</div>
     <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(ENGINES).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${k}"><b>${k}</b><span>${esc(v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.')}</span></button>`).join('')}</div></div>
-    <div class="card">
-      <label class="switch"><input type="checkbox" id="f-statusOn" ${ch.statusOn ? 'checked' : ''}> <b>상태창 사용</b></label>
-      <div class="field" style="margin:10px 0 0"><label for="f-statusFields">상태창 항목 (쉼표로 구분)</label><input type="text" id="f-statusFields" value="${esc(ch.statusFields || '날짜, 시간, 장소, 복장, 기분, 호감도')}">
-      <span class="hint">답변마다 AI가 이 항목들을 갱신해서 붙여요.</span></div>
-    </div>
     ${CHAR_FIELDS2.map(fieldHTML(ch)).join('')}`)}
+  ${pane('상태창', `
+    <label class="switch" style="margin-bottom:6px"><input type="checkbox" id="f-statusOn" ${ch.statusOn ? 'checked' : ''}> <b>상태창 사용</b></label>
+    <p class="hint" style="margin:0 0 14px 26px">AI가 매 답변 끝에 아래 항목을 갱신해서 붙여요.</p>
+    <div class="field"><label for="sf-title">상태창 제목 (선택)</label><input type="text" id="sf-title" value="${esc(sc.title || '')}" placeholder="예: STATUS"></div>
+    <label class="switch" style="margin-bottom:16px"><input type="checkbox" id="sf-intro" ${sc.showInIntro ? 'checked' : ''}> 인트로에 처음 상태창 표시</label>
+    <div class="card"><b>배경 상태</b> <span class="muted">모든 인물 공통 · 맨 위에 한 번만</span>
+      <div class="sf-list">${sc.bg.map(f => sfRow(f, 'bg')).join('')}</div>
+      <div class="tags">${BG_PRESETS.filter(([n]) => !sc.bg.some(f => f.name === n)).map(([n, i]) => `<button class="tagbtn" data-act="sfAdd" data-grp="bg" data-v="${n}">${i} ${n} +</button>`).join('')}<button class="tagbtn" data-act="sfAdd" data-grp="bg" data-v="">+ 직접 추가</button></div></div>
+    <div class="card"><b>캐릭터 상태</b> <span class="muted">장면에 있는 인물마다 표시</span>
+      <div class="sf-list">${sc.chars.map(f => sfRow(f, 'chars')).join('')}</div>
+      <div class="tags">${CH_PRESETS.filter(([n]) => !sc.chars.some(f => f.name === n)).map(([n, i]) => `<button class="tagbtn" data-act="sfAdd" data-grp="chars" data-v="${n}">${i} ${n} +</button>`).join('')}<button class="tagbtn" data-act="sfAdd" data-grp="chars" data-v="">+ 직접 추가</button></div></div>
+    <div class="field"><label>디자인</label><div class="designs">${Object.entries(STATUS_DESIGNS).map(([k, n]) => `<button type="button" class="design ${k === (sc.design || 'basic') ? 'on' : ''}" data-act="sfDesign" data-v="${k}"><span class="dz d-${k}"></span>${n}</button>`).join('')}</div></div>
+    <div class="field"><label>미리보기</label><div class="st-preview" id="stPrev">${statusPreview(ch)}</div></div>`)}
   ${pane('로어북', `
     <p class="muted">이 캐릭터 전용 세계관 설정이에요. 대화에 키워드가 나오면 그 항목이 AI에게 전달되고, ‘항상 포함’ 항목은 매번 전달돼요.</p>
     <label class="switch" style="margin-bottom:12px"><input type="checkbox" id="f-loreAll" ${ch.loreAllConst ? 'checked' : ''}> 모든 항목 항상 포함</label>
@@ -887,11 +1032,40 @@ VIEWS.char = m => {
     <div class="field"><label>함께 쓸 공유 로어북 (선택)</label>
       ${lores.length ? lores.map(b => `<label class="switch"><input type="checkbox" class="f-lore" value="${b.id}" ${(ch.loreIds || []).includes(b.id) ? 'checked' : ''}> ${esc(b.name)} <span class="muted">(항목 ${b.entries?.length || 0}개)</span></label>`).join('') : '<span class="hint">여러 캐릭터가 같이 쓰는 로어북은 메인 화면의 ‘로어북’ 메뉴에서 만들 수 있어요.</span>'}
     </div>`)}
-  ${pane('유저노트', `
-    <p class="muted">이 캐릭터와 대화할 때만 AI가 꼭 지키는 지시예요. 모든 캐릭터 공통 노트는 메인 화면의 ‘유저노트’ 메뉴에 있어요.</p>
+  ${pane('고급', `
+    <div class="sec0">등장인물 <span class="muted">— ${esc(ch.name || '이 캐릭터')} 외에 이야기에 나오는 인물</span></div>
+    ${ch.cast.map(c => `<div class="card cast" data-cid="${c.id}"><div class="row" style="flex-wrap:nowrap"><button class="avbtn" data-act="castAvatar" data-id="${c.id}" aria-label="이미지 선택">${avatar(c)}</button><input type="text" class="c-name grow" value="${esc(c.name)}" placeholder="이름"><button class="ib" data-act="castDel" data-id="${c.id}" aria-label="삭제">✕</button></div>
+      <textarea class="c-desc" rows="3" style="margin-top:8px" placeholder="외모, 성격, 말투, ${esc(ch.name || '캐릭터')}와의 관계">${escT(c.desc || '')}</textarea></div>`).join('')}
+    <button class="btn sub" style="width:100%;margin-bottom:6px" data-act="castAdd">${I.plus} 등장인물 추가</button>
+    <p class="hint" style="margin:0 0 20px">AI가 "이름 | 대사" 형식으로 쓰면 채팅에 그 인물의 프로필이 같이 표시돼요.</p>
+
+    <div class="sec0">유저 기본 프로필 <span class="muted">— 새 대화를 열 때 골라서 시작 (최대 5개)</span></div>
+    ${ch.userProfiles.map(x => `<div class="card uprof" data-pid="${x.id}"><div class="row" style="flex-wrap:nowrap"><button class="avbtn" data-act="profAvatar" data-id="${x.id}" aria-label="이미지 선택">${avatar(x)}</button><input type="text" class="u-name grow" value="${esc(x.name)}" placeholder="이름"><button class="ib" data-act="profDel" data-id="${x.id}" aria-label="삭제">✕</button></div>
+      <textarea class="u-desc" rows="2" style="margin-top:8px" placeholder="이 이야기에서 내 설정">${escT(x.desc || '')}</textarea></div>`).join('')}
+    ${ch.userProfiles.length < 5 ? `<button class="btn sub" style="width:100%;margin-bottom:20px" data-act="profAdd">${I.plus} 프로필 추가</button>` : ''}
+
+    <div class="sec0">상황별 이미지 <span class="muted">— 장면에 맞으면 AI가 채팅에 띄워요</span></div>
+    <div class="imggrid">${ch.images.map(x => `<div class="imgitem" data-gid="${x.id}"><img src="${esc(x.img)}" alt=""><input type="text" class="g-tag" value="${esc(x.tag)}" placeholder="태그 (예: 웃는 얼굴)"><button class="ib" data-act="imgDel" data-id="${x.id}" aria-label="삭제">✕</button></div>`).join('')}</div>
+    <button class="btn sub" style="width:100%;margin-bottom:20px" data-act="imgAdd">${I.plus} 이미지 추가 (여러 장 가능)</button>
+
+    <div class="sec0">리치카드 <span class="muted">— 문자·알림·SNS 등을 카드로 보여줘요</span></div>
+    <div class="card">${Object.entries(CARD_TYPES).map(([k, n]) => `<label class="switch" style="padding:6px 0"><input type="checkbox" class="rc-on" value="${k}" ${ch.richCards[k] ? 'checked' : ''}> ${n}</label>`).join('')}</div>
+
+    <div class="sec0">BGM</div>
+    <div class="card">${ch.bgm?.data ? `<div class="row"><span class="grow">🎵 ${esc(ch.bgm.name)}</span><button class="btn sm ghost" data-act="bgmDel">빼기</button></div>` : '<span class="muted">채팅방 위의 🎵 버튼으로 켜고 끌 수 있어요.</span>'}
+      <button class="btn sub sm" style="margin-top:8px" data-act="bgmPick">음악 파일 고르기</button></div>
+
+    <div class="sec0">플러그인</div>
+    <label class="switch"><input type="checkbox" id="f-phoneOn" ${ch.phoneOn !== false ? 'checked' : ''}> 핸드폰 몰래 보기</label>`)}
+  ${pane('노트', `
+    <div class="sec0">유저노트 <span class="muted">— 이 캐릭터와 대화할 때만 AI가 꼭 지켜요</span></div>
     ${ch.notes.map(n => `<div class="card note cn" data-nid="${n.id}"><div class="row" style="margin-bottom:8px;flex-wrap:nowrap"><label class="switch"><input type="checkbox" class="n-on" ${n.on !== false ? 'checked' : ''}></label><input type="text" class="n-title grow" value="${esc(n.title)}" placeholder="노트 제목"><button class="btn sm danger" data-act="cnDel" data-id="${n.id}">삭제</button></div>
-      <textarea class="n-content" rows="3" placeholder="AI에게 줄 지시">${escT(n.content)}</textarea></div>`).join('') || '<div class="empty" style="padding:20px">아직 노트가 없어요.</div>'}
-    <button class="btn sub" style="width:100%" data-act="cnAdd">${I.plus} 노트 추가</button>`)}
+      <textarea class="n-content" rows="3" placeholder="AI에게 줄 지시">${escT(n.content)}</textarea></div>`).join('')}
+    <button class="btn sub" style="width:100%;margin-bottom:20px" data-act="cnAdd">${I.plus} 노트 추가</button>
+    <div class="sec0">단축어 <span class="muted">— 이 캐릭터 대화에서만 쓰는 /명령</span></div>
+    ${ch.shortcuts.map(s => `<div class="card shortcut cs" data-sid="${s.id}"><div class="row" style="margin-bottom:8px;flex-wrap:nowrap"><input type="text" class="s-cmd" style="max-width:140px" value="${esc(s.cmd)}" placeholder="/명령"><span class="grow"></span><button class="btn sm danger" data-act="csDel" data-id="${s.id}">삭제</button></div>
+      <textarea class="s-text" rows="2" placeholder="보낼 내용 (예: (OOC: ...))">${escT(s.text)}</textarea></div>`).join('')}
+    <button class="btn sub" style="width:100%" data-act="csAdd">${I.plus} 단축어 추가</button>`)}
     <div class="row" style="margin:20px 0 40px"><button class="btn grow" data-act="saveChar">저장</button>
       ${isNew ? '' : `<button class="btn ghost" data-act="exportChar" data-id="${S.params.id}">카드 내보내기</button><button class="btn danger" data-act="delChar" data-id="${S.params.id}">삭제</button>`}</div>
   </div></div>`;
@@ -899,14 +1073,24 @@ VIEWS.char = m => {
 function readCharForm() {
   const d = S.params.draft;
   for (const [k] of [...CHAR_FIELDS, ...CHAR_FIELDS2]) d[k] = $('#f-' + k).value;
-  d.startChoices = $('#f-startChoices').value; d.statusOn = $('#f-statusOn').checked; d.statusFields = $('#f-statusFields').value;
+  d.tags = $('#f-tags').value;
+  d.startChoices = $('#f-startChoices').value; d.statusOn = $('#f-statusOn').checked;
   d.intros = $$('.intro').map(c => ({ id: c.dataset.iid, title: $('.i-title', c).value.trim(), situation: $('.i-sit', c).value, mes: $('.i-mes', c).value }));
   d.firstMes = d.intros[0]?.mes || ''; d.altGreetings = '';
   d.loreIds = $$('.f-lore').filter(x => x.checked).map(x => x.value);
   d.loreAllConst = $('#f-loreAll').checked;
   d.lore = $$('.lore-entry.ce').map(c => ({ id: c.dataset.eid, title: $('.e-title', c).value.trim(), keys: $('.e-keys', c).value, content: $('.e-content', c).value, enabled: $('.e-on', c).checked, constant: $('.e-const', c).checked, order: 100 }));
   d.notes = $$('.note.cn').map(c => ({ id: c.dataset.nid, title: $('.n-title', c).value, content: $('.n-content', c).value, on: $('.n-on', c).checked }));
-  d.resp = { length: segVal('cLength'), pov: segVal('cPov'), tense: segVal('cTense'), action: segVal('cAction'), pace: segVal('cPace'), engine: $('.engine.on')?.dataset.v || '기본' };
+  d.shortcuts = $$('.shortcut.cs').map(c => { let cmd = $('.s-cmd', c).value.trim().replace(/\s+/g, ''); if (cmd && !cmd.startsWith('/')) cmd = '/' + cmd; return { id: c.dataset.sid, cmd, text: $('.s-text', c).value }; });
+  d.resp = { length: segVal('cLength'), pov: segVal('cPov'), tense: segVal('cTense'), action: segVal('cAction'), pace: segVal('cPace'), narration: segVal('cNarr'), active: segVal('cActive'), engine: $('.engine.on')?.dataset.v || '기본' };
+  const sfr = grp => $$(`.sf-row[data-grp="${grp}"]`).map(r => ({ id: r.dataset.fid, icon: $('.sf-icon', r).value.trim(), name: $('.sf-name', r).value.trim(), type: $('.sf-type', r).value, init: $('.sf-init', r).value })).filter(f => f.name);
+  d.statusCfg = { title: $('#sf-title').value.trim(), showInIntro: $('#sf-intro').checked, design: $('.design.on')?.dataset.v || 'basic', bg: sfr('bg'), chars: sfr('chars') };
+  const keepAv = (list, id) => (list || []).find(x => x.id === id)?.avatar || '';
+  d.cast = $$('.card.cast').map(c => ({ id: c.dataset.cid, name: $('.c-name', c).value.trim(), desc: $('.c-desc', c).value, avatar: keepAv(d.cast, c.dataset.cid) }));
+  d.userProfiles = $$('.card.uprof').map(c => ({ id: c.dataset.pid, name: $('.u-name', c).value.trim(), desc: $('.u-desc', c).value, avatar: keepAv(d.userProfiles, c.dataset.pid) }));
+  d.images = $$('.imgitem').map(c => ({ id: c.dataset.gid, tag: $('.g-tag', c).value.trim(), img: (d.images || []).find(x => x.id === c.dataset.gid)?.img || '' })).filter(x => x.img);
+  d.richCards = Object.fromEntries($$('.rc-on').map(x => [x.value, x.checked]));
+  d.phoneOn = $('#f-phoneOn').checked;
   return d;
 }
 async function saveChar() {
@@ -916,7 +1100,7 @@ async function saveChar() {
     const ch = { ...f, id: uid(), createdAt: Date.now() }; S.chars.push(ch); await put('characters', ch);
     const c = makeChat(ch, 0); S.chats.push(c); await saveChat(c);
     S.view = 'chat'; S.params = { chatId: c.id }; render(); toast('캐릭터를 만들었어요');
-    if (introsOf(ch).length > 1) startNewChatPick(ch, c);
+    if (introsOf(ch).length > 1) startNewChatPick(ch, c); else askUserProfile(ch, c);
   }
 }
 function startNewChatPick(ch, c) { // 새로 만든 캐릭터가 인트로 여러 개면 바로 고르기
@@ -1136,7 +1320,7 @@ VIEWS.settings = m => {
       <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="s-withkey"> 백업에 API 키 포함</label>
       <div class="row"><button class="btn sub" data-act="exportAll">백업 내보내기</button><button class="btn sub" data-act="importAll">백업 가져오기</button><button class="btn danger" data-act="wipeAll">전체 삭제</button></div>
     </div>
-    <p class="muted" style="text-align:center;margin-bottom:40px">민트챗 v2 · 모든 데이터는 이 기기에만 저장돼요</p>
+    <p class="muted" style="text-align:center;margin-bottom:40px">민트챗 v3 · 모든 데이터는 이 기기에만 저장돼요</p>
   </div></div>`;
 };
 function readSettingsForm() {
@@ -1204,14 +1388,14 @@ const A = {
   importChar: () => { closeSheet(); importCharFile(); },
   openChar: async d => {
     const ch = charById(d.id); let c = S.chats.filter(x => x.charId === ch.id).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (!c) { if (introsOf(ch).length > 1) return startNewChat(ch, false); c = makeChat(ch, 0); S.chats.push(c); await saveChat(c); }
+    if (!c) { if (introsOf(ch).length > 1) return startNewChat(ch, false); c = makeChat(ch, 0); S.chats.push(c); await saveChat(c); setTimeout(() => askUserProfile(ch, c), 50); }
     if (S.view === 'chat') { S.params = { chatId: c.id }; S.selMsg = S.editMsg = null; S.chips = null; S.capture = null; render(); } else go('chat', { chatId: c.id });
   },
   pickIntro: async d => { closeSheet(); await createChat(charById(d.id), +d.i, !!d.r); },
   pickIntroFirst: async d => {
     closeSheet(); const c = chatById(d.id), ch = charById(c.charId), it = introsOf(ch)[+d.i];
-    c.situation = it.situation || ''; c.messages = it.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [it.mes.trim()], sel: 0, t: Date.now() }] : [];
-    c.title = `${fmtDate(Date.now())} ${it.title}`; await saveChat(c); S.chips = null; render();
+    const fresh = makeChat(ch, +d.i); c.situation = fresh.situation; c.messages = fresh.messages;
+    c.title = `${fmtDate(Date.now())} ${it.title}`; await saveChat(c); S.chips = null; render(); askUserProfile(ch, c);
   },
   openChat: d => go('chat', { chatId: d.id }),
   chatMenu: () => {
@@ -1223,7 +1407,7 @@ const A = {
       <button class="item" data-act="respSheet">🎚 응답 설정 · 문체</button>
       <button class="item" data-act="memorySheet">🧠 기억 · 사건 기록</button>
       <button class="item" data-act="notesSheet">📝 유저노트</button>
-      <button class="item" data-act="openPhone">📱 ${esc(charById(chat.charId).name)}의 핸드폰 엿보기</button>
+      ${charById(chat.charId).phoneOn === false ? '' : `<button class="item" data-act="openPhone">📱 ${esc(charById(chat.charId).name)}의 핸드폰 엿보기</button>`}
       <button class="item" data-act="capStart">📸 대화 캡처</button>
       <button class="item" data-act="editChar" data-id="${chat.charId}">✏️ 캐릭터 수정</button>
       <button class="item" data-act="previewPrompt">🔍 이번에 보낼 프롬프트 보기</button>
@@ -1324,13 +1508,15 @@ const A = {
       <div class="field"><label>시제</label>${seg('rTense', ['과거', '현재'], r.tense)}</div>
       <div class="field"><label>행동 지문</label>${seg('rAction', ['있음', '없음'], r.action)}</div>
       <div class="field"><label>전개 속도</label>${seg('rPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
+      <div class="field"><label>나레이션</label>${seg('rNarr', ['기본', '대사 위주', '나레이션 없음'], r.narration)}</div>
+      <div class="field"><label>능동성</label>${seg('rActive', ['낮음', '보통', '높음'], r.active)}</div>
       <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(ENGINES).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${k}"><b>${k}</b><span>${esc(v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.')}</span></button>`).join('')}</div></div>
       <div class="row"><button class="btn ghost grow" data-act="respReset">캐릭터 기본값으로</button><button class="btn grow" data-act="respSave">이 대화에 적용</button></div></div>`, 'wide');
   },
   pickEngine: (d, el) => { $$('.engine').forEach(b => b.classList.toggle('on', b === el)); },
   respSave: async () => {
     const chat = curChat();
-    chat.resp = { length: segVal('rLength'), pov: segVal('rPov'), tense: segVal('rTense'), action: segVal('rAction'), pace: segVal('rPace'), engine: $('.engine.on')?.dataset.v || '기본' };
+    chat.resp = { length: segVal('rLength'), pov: segVal('rPov'), tense: segVal('rTense'), action: segVal('rAction'), pace: segVal('rPace'), narration: segVal('rNarr'), active: segVal('rActive'), engine: $('.engine.on')?.dataset.v || '기본' };
     await saveChat(chat); closeSheet(); toast('다음 답변부터 적용돼요');
   },
   // --- 기억 ---
@@ -1372,6 +1558,23 @@ const A = {
   wizAdd: d => { const inp = $(`.wiz-custom[data-k="${d.k}"]`); const v = inp.value.trim(); if (!v) return; S.params.w.name = $('#w-name').value; S.params.w.extra = $('#w-extra').value; if (!S.params.w[d.k].includes(v)) S.params.w[d.k].push(v); renderMain(); },
   wizGen: () => wizGen(),
   // --- 캐릭터 편집 ---
+  sfAdd: d => { readCharForm(); const sc = S.params.draft.statusCfg; const pre = [...BG_PRESETS, ...CH_PRESETS].find(([n]) => n === d.v); sc[d.grp].push({ id: uid(), name: d.v || '', icon: pre?.[1] || '', type: pre?.[2] || 'text', init: '' }); renderMain(); },
+  sfDel: d => { readCharForm(); const sc = S.params.draft.statusCfg; sc.bg = sc.bg.filter(f => f.id !== d.id); sc.chars = sc.chars.filter(f => f.id !== d.id); renderMain(); },
+  sfDesign: (d, el) => { $$('.design').forEach(b => b.classList.toggle('on', b === el)); readCharForm(); $('#stPrev').innerHTML = statusPreview(S.params.draft); },
+  castAdd: () => { readCharForm(); S.params.draft.cast.push({ id: uid(), name: '', desc: '', avatar: '' }); renderMain(); },
+  castDel: d => { readCharForm(); S.params.draft.cast = S.params.draft.cast.filter(x => x.id !== d.id); renderMain(); },
+  castAvatar: async d => { readCharForm(); const f = await pickFile('image/*'); if (!f) return; S.params.draft.cast.find(x => x.id === d.id).avatar = await fileToImage(f); renderMain(); },
+  profAdd: () => { readCharForm(); if (S.params.draft.userProfiles.length < 5) S.params.draft.userProfiles.push({ id: uid(), name: '', desc: '', avatar: '' }); renderMain(); },
+  profDel: d => { readCharForm(); S.params.draft.userProfiles = S.params.draft.userProfiles.filter(x => x.id !== d.id); renderMain(); },
+  profAvatar: async d => { readCharForm(); const f = await pickFile('image/*'); if (!f) return; S.params.draft.userProfiles.find(x => x.id === d.id).avatar = await fileToImage(f); renderMain(); },
+  imgAdd: async () => { readCharForm(); const fs = await pickFiles('image/*'); if (!fs.length) return; for (const f of fs) S.params.draft.images.push({ id: uid(), tag: f.name.replace(/\.[^.]+$/, ''), img: await fileToImage(f, 900, false, 0.82) }); renderMain(); toast(`이미지 ${fs.length}장을 넣었어요. 태그를 확인하고 저장해 주세요`); },
+  imgDel: d => { readCharForm(); S.params.draft.images = S.params.draft.images.filter(x => x.id !== d.id); renderMain(); },
+  bgmPick: async () => { readCharForm(); const f = await pickFile('audio/*'); if (!f) return; if (f.size > 15e6) { toast('15MB 이하 음악 파일만 넣을 수 있어요', true); return; } const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); }); S.params.draft.bgm = { name: f.name, data }; renderMain(); },
+  bgmDel: () => { readCharForm(); S.params.draft.bgm = null; renderMain(); },
+  csAdd: () => { readCharForm(); S.params.draft.shortcuts.push({ id: uid(), cmd: '/', text: '(OOC: )' }); renderMain(); const sc = $('#charScroll'); sc.scrollTop = sc.scrollHeight; },
+  csDel: d => { readCharForm(); S.params.draft.shortcuts = S.params.draft.shortcuts.filter(x => x.id !== d.id); renderMain(); },
+  pickProfile: async d => { closeSheet(); const c = chatById(d.c), ch = charById(c.charId); const x = (ch.userProfiles || []).find(y => y.id === d.id); c.userProfile = x ? { name: x.name, desc: x.desc, avatar: x.avatar } : null; await saveChat(c); if (S.view === 'chat') renderChat($('#main')); },
+  bgm: () => { const ch = charById(curChat().charId); if (S.bgmChar === ch.id) stopBgm(); else { stopBgm(); S.audio = new Audio(ch.bgm.data); S.audio.loop = true; S.audio.volume = 0.6; S.audio.play().catch(() => toast('음악을 재생하지 못했어요', true)); S.bgmChar = ch.id; } renderChat($('#main')); },
   charTab: d => { readCharForm(); S.params.tab = d.v; renderMain(); $('#charScroll').scrollTop = 0; },
   ceAdd: () => { readCharForm(); S.params.draft.lore.push({ id: uid(), title: '', keys: '', content: '', enabled: true, constant: false, order: 100 }); renderMain(); const sc = $('#charScroll'); sc.scrollTop = sc.scrollHeight; },
   ceDel: d => { readCharForm(); S.params.draft.lore = S.params.draft.lore.filter(e => e.id !== d.id); renderMain(); },
@@ -1519,6 +1722,7 @@ document.addEventListener('input', e => {
     if (!(S.chips?.list && !S.chips.start) || t.value.startsWith('/')) renderChips();
   }
   if (t.id === 's-temp') $('#tempv').textContent = t.value;
+  if (t.closest?.('.sf-row') || t.id === 'sf-title') { readCharForm(); const pv = $('#stPrev'); if (pv) pv.innerHTML = statusPreview(S.params.draft); }
   if (t.dataset.lk && S.lookDraft) {
     S.lookDraft[t.dataset.lk] = t.type === 'range' ? +t.value : t.value;
     if (t.dataset.lk === 'fs') $('#lookFs').textContent = t.value;
@@ -1530,6 +1734,7 @@ document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 's-prov') { readSettingsForm(); S.settings.provider = t.value; await saveSettings(); renderMain(); }
   if (t.dataset.act === 'toggleNote') A.toggleNote(t.dataset, t);
+  if (t.classList?.contains('sf-type')) { readCharForm(); const pv = $('#stPrev'); if (pv) pv.innerHTML = statusPreview(S.params.draft); }
 });
 
 // ================= 시작 =================
