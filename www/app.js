@@ -53,6 +53,7 @@ const LOOK_PRESETS = {
   '하늘': { uBub: '#DDF0FC', cBub: '#FFFFFF', txt: '#1E3550', narr: '#61788F', dial: '#14897F', bg: '#EEF7FD' },
   '크림': { uBub: '#F6E7CF', cBub: '#FFFDF7', txt: '#3B3226', narr: '#8A7A64', dial: '#B5573B', bg: '#FBF6EC' },
   '핑크': { uBub: '#FBE0EA', cBub: '#FFFFFF', txt: '#3E2533', narr: '#8C6A7A', dial: '#C2457A', bg: '#FDF3F7' },
+  '리핀': { uBub: '#3A3A7A', cBub: '#2A2A35', txt: '#ECECF3', narr: '#C9C9D6', dial: '#FFFFFF', bg: '#141419' },
   '다크': { uBub: '#1F4D49', cBub: '#232B33', txt: '#E8F1F2', narr: '#9FB3BB', dial: '#7FD6F7', bg: '#14191E' },
 };
 const ENGINES = {
@@ -103,7 +104,19 @@ const userObj = () => S.ctxUser ? { ...S.ctxUser, avatar: S.ctxUser.avatar || pe
 const isFinePointer = matchMedia('(pointer:fine)').matches;
 const notes = () => S.settings.notes || DEFAULT_NOTES;
 const shortcuts = () => S.settings.shortcuts || DEFAULT_SHORTCUTS;
-const lookOf = ch => ({ ...DEFAULT_LOOK, ...(S.settings.look || {}), ...(ch?.look || {}) });
+const DARK_LOOK = { uBub: '#3A3A7A', cBub: '#2A2A35', txt: '#ECECF3', narr: '#C9C9D6', dial: '#FFFFFF', bg: '#141419' };
+const appDark = () => document.documentElement.dataset.theme === 'dark';
+// 다크 모드에서는 '라이트 기본값 그대로'인 색은 다크 기본값으로 바꿔서 씀 (직접 고른 색은 유지)
+const lookOf = ch => { const L = { ...DEFAULT_LOOK, ...(S.settings.look || {}), ...(ch?.look || {}) };
+  if (appDark()) for (const k of Object.keys(DARK_LOOK)) if (L[k] === DEFAULT_LOOK[k]) L[k] = DARK_LOOK[k];
+  return L; };
+function applyAppTheme() {
+  const t = S.settings?.appTheme || 'light';
+  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#141419' : '#2EC4B6');
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (S.settings?.appTheme === 'auto') { applyAppTheme(); render(); } });
 const respOf = chat => ({ ...RESP_DEFAULT, ...(charById(chat?.charId)?.resp || {}), ...(chat?.resp || {}) });
 
 function sub(text, ch) {
@@ -227,6 +240,37 @@ function richHTML(a, body, ch) {
   if (t === 'letter') return `<div class="rc rc-letter">${a.to ? `<div class="rc-to">${esc(a.to)}에게</div>` : ''}<div class="rc-body">${escT(main.join('\n')).replace(/\n/g, '<br>')}</div>${a.from ? `<div class="rc-from">— ${esc(a.from)}</div>` : ''}</div>`;
   if (t === 'board') return `<div class="rc rc-board"><div class="rc-bt">${esc(a.title || '제목 없음')}</div><div class="rc-meta">${esc(a.user || '익명')} · 조회 ${Math.floor(Math.random() * 900 + 100)}</div><div class="rc-body">${escT(main.join('\n')).replace(/\n/g, '<br>')}</div>${cm}</div>`;
   return `<div class="rc">${escT(body)}</div>`;
+}
+// ---------- 리핀형 대화 화면: 나레이션은 본문처럼, 대사는 아바타+이름+말풍선 ----------
+const rfMode = ch => lookOf(ch).theme === 'chat';
+const aBodyHTML = (text, ch) => rfMode(ch) ? riffinHTML(text, ch) : fmtRich(text, ch);
+function riffinHTML(text, ch) {
+  const out = []; let last = 0, m; CARD_RE.lastIndex = 0; text = String(text || '');
+  while ((m = CARD_RE.exec(text))) {
+    if (m.index > last) out.push(rfLines(text.slice(last, m.index), ch));
+    out.push(m[3] ? richHTML(cardAttrs(m[1]), m[2], ch) : '<div class="rc rc-loading">카드 작성 중…</div>');
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(rfLines(text.slice(last), ch));
+  return out.join('');
+}
+function rfLines(t, ch) {
+  const cast = [ch, ...(ch?.cast || [])], imgs = ch?.images || [], parts = [];
+  const pushN = x => { x = x.replace(/^\s*\*+|\*+\s*$/g, '').trim(); if (x && !/^\*+$/.test(x)) parts.push({ k: 'n', t: x }); };
+  const pushS = (who, x) => { x = x.trim().replace(/^["“「]|["”」]$/g, ''); const p = parts.at(-1); if (p && p.k === 's' && p.who === who) p.t += '\n' + x; else parts.push({ k: 's', who, t: x }); };
+  for (let line of t.split('\n')) {
+    const im = line.match(/^\s*<img:([^>]+)>\s*$/);
+    if (im) { const g = imgs.find(x => x.tag.trim() === im[1].trim()); if (g) parts.push({ k: 'i', g }); continue; }
+    line = line.replace(IMG_RE, ''); if (!line.trim()) continue;
+    const sm = line.match(/^\s*([^|｜:：*"]{1,20}?)\s*[|｜]\s*(.+)$/), sp = sm && (cast.find(c => c.name === sm[1].trim()) || cast.find(c => c.name.split(' ').includes(sm[1].trim())) || { name: sm[1].trim() });
+    const who = sp || ch, rest = sp ? sm[2] : line;
+    const re = /("[^"\n]*"?|“[^”\n]*”?|「[^」\n]*」?)/g; let idx = 0, mm, any = false;
+    while ((mm = re.exec(rest))) { if (!mm[0]) { re.lastIndex++; continue; } any = true; pushN(rest.slice(idx, mm.index)); pushS(who, mm[0]); idx = mm.index + mm[0].length; }
+    if (!any && sp) pushS(who, rest); else pushN(rest.slice(idx));
+  }
+  return parts.map(p => p.k === 'n' ? `<p class="rf-n">${fmt(p.t.replace(/\*/g, ''))}</p>`
+    : p.k === 'i' ? `<img class="sit-img" src="${esc(p.g.img)}" alt="${esc(p.g.tag)}">`
+    : `<div class="rf-s">${avatar(p.who, 'sm')}<div class="rf-sb"><div class="rf-name">${esc(p.who?.name || '')}</div><div class="rf-bub">${fmt(p.t)}</div></div></div>`).join('');
 }
 // 본문 렌더: 카드 · 상황별 이미지 · 화자 표시(이름 | 대사) 처리 후 서식 적용
 function fmtRich(text, ch) {
@@ -379,6 +423,7 @@ function renderSide() {
   const p = persona();
   $('#side').innerHTML = `
   <div class="bar"><h1>민트챗</h1>
+    <button class="ib" data-act="toggleDark" title="라이트/다크 전환" aria-label="라이트/다크 전환">${appDark() ? '☀️' : '🌙'}</button>
     <button class="ib" data-act="importChar" title="캐릭터 카드 가져오기 (PNG/JSON)" aria-label="캐릭터 가져오기">${I.upload}</button>
     <button class="ib" data-act="newChar" title="새 캐릭터" aria-label="새 캐릭터">${I.plus}</button></div>
   <div class="scroll">
@@ -451,7 +496,7 @@ function renderChat(m) {
 function renderMsgs(scroll) {
   const chat = curChat(); const box = $('#msgs'); if (!chat || !box) return;
   const ch = charById(chat.charId); const p = persona(); const cap = S.capture;
-  const lastIdx = chat.messages.length - 1;
+  const lastIdx = chat.messages.length - 1; const rf = rfMode(ch);
   box.innerHTML = chat.messages.map((msg, i) => {
     const isA = msg.role === 'assistant', who = isA ? ch : userObj();
     const raw = msg.swipes[msg.sel] ?? '';
@@ -463,7 +508,8 @@ function renderMsgs(scroll) {
       bodyHTML = `<div class="editbox"><textarea id="editTa" rows="7">${escT(raw)}</textarea>
         <div class="acts" style="margin-top:6px"><button data-act="saveEdit" data-id="${msg.id}">저장</button><button data-act="cancelEdit">취소</button></div></div>`;
     } else {
-      bodyHTML = `<div class="bub ${typing ? 'typing' : ''} ${ooc ? 'ooc' : ''}" id="b-${msg.id}" data-act="${cap ? 'capToggle' : 'selMsg'}" data-id="${msg.id}">${(isA ? fmtRich(sub(body, ch), ch) : fmt(sub(body, ch))) || (typing ? '' : '<span class="muted">(빈 메시지)</span>')}</div>`
+      const rfA = rf && isA;
+      bodyHTML = `<div class="${rfA ? 'rf-body' : 'bub'} ${typing ? 'typing' : ''} ${ooc ? 'ooc' : ''}" id="b-${msg.id}" data-act="${cap ? 'capToggle' : 'selMsg'}" data-id="${msg.id}">${(rfA ? riffinHTML(sub(msg.kind === 'narr' ? `*${body}*` : body, ch), ch) : isA ? fmtRich(sub(body, ch), ch) : fmt(sub(body, ch))) || (typing ? '' : '<span class="muted">(빈 메시지)</span>')}</div>`
         + `<div id="st-${msg.id}">${typing ? '' : statusHTML(status, ch)}</div>`;
     }
     let tools = '';
@@ -473,6 +519,7 @@ function renderMsgs(scroll) {
       if (S.selMsg === msg.id && S.editMsg !== msg.id) tools += `<button data-act="editMsg" data-id="${msg.id}">수정</button><button data-act="copyMsg" data-id="${msg.id}">복사</button><button data-act="capStart" data-id="${msg.id}">캡처</button><button data-act="branch" data-id="${msg.id}">여기서 분기</button><button data-act="delMsg" data-id="${msg.id}">삭제</button>`;
     }
     const picked = cap && cap.ids.has(msg.id);
+    if (rf && isA) return `<div class="m rf ${S.selMsg === msg.id ? 'sel' : ''} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
     if (msg.kind === 'narr') return `<div class="m narr ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div></div>`;
     return `<div class="m ${msg.role} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}">${avatar(who, 'sm')}<div class="body"><div class="name">${esc(who.name)}</div>${bodyHTML}${tools ? `<div class="acts">${tools}</div>` : ''}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
   }).join('') + (!cap && !S.gen && chat.messages.at(-1)?.role === 'user' ? `<div class="retry"><button class="btn sub sm" data-act="send">↻ 답변 생성</button></div>` : '')
@@ -656,7 +703,7 @@ async function generate(chat, msg) {
       const el = $('#b-' + msg.id);
       if (el) {
         const near = sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140;
-        el.innerHTML = fmtRich(sub(splitStatus(out).body, ch), ch);
+        el.innerHTML = aBodyHTML(sub(splitStatus(out).body, ch), ch);
         if (near) sc.scrollTop = sc.scrollHeight;
       }
     }
@@ -1152,8 +1199,9 @@ VIEWS.char = m => {
   const lores = S.lores.filter(b => !b.global);
   const pane = (name, html) => `<section class="ctab ${tab === name ? 'on' : ''}" data-tab="${name}">${html}</section>`;
   const badge = n => n ? ` <span class="cnt">${n}</span>` : '';
-  m.innerHTML = `${bar(isNew ? '새 캐릭터' : '캐릭터 수정', `<button class="btn sm" data-act="saveChar">저장</button>`)}
-  <div class="tabs">${CHAR_TABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-act="charTab" data-v="${t}">${t}${t === '로어북' ? badge(ch.lore.length) : t === '노트' ? badge(ch.notes.length + ch.shortcuts.length) : t === '상태창' && ch.statusOn ? ' <span class="cnt">ON</span>' : ''}</button>`).join('')}</div>
+  const done = { 정보: !!(ch.name?.trim() && (ch.description || '').trim()), 인트로: ch.intros.some(x => x.blocks?.length), 스타일: !!ch.resp, 상태창: !!ch.statusOn, 로어북: ch.lore.length > 0 || (ch.loreIds || []).length > 0, 고급: ch.cast.length > 0 || ch.images.length > 0, 노트: ch.notes.length + ch.shortcuts.length > 0 };
+  m.innerHTML = `${bar(isNew ? '새 캐릭터' : '캐릭터 수정', `<button class="btn sm ghost" data-act="saveDraftChar">임시 저장</button><button class="btn sm" data-act="saveChar">등록</button>`)}
+  <div class="tabs">${CHAR_TABS.map(t => `<button class="${t === tab ? 'on' : ''}" data-act="charTab" data-v="${t}">${t}${done[t] ? '<span class="tchk">✓</span>' : ''}${t === '로어북' ? badge(ch.lore.length) : t === '노트' ? badge(ch.notes.length + ch.shortcuts.length) : t === '상태창' && ch.statusOn ? ' <span class="cnt">ON</span>' : ''}</button>`).join('')}</div>
   ${tokbarHTML(ch)}
   <div class="scroll" id="charScroll"><div class="form-wrap pad">
   ${pane('정보', `
@@ -1272,7 +1320,13 @@ function readCharForm() {
 }
 async function saveChar() {
   const f = readCharForm(); if (!f.name.trim()) { toast('이름을 입력해 주세요', true); return; }
-  if (S.params.id) { const ch = charById(S.params.id); Object.assign(ch, f, { id: ch.id }); await put('characters', ch); navBack(); toast('저장했어요'); }
+  if (S.params.id && S.chats.some(c => c.charId === S.params.id)) { const ch = charById(S.params.id); Object.assign(ch, f, { id: ch.id }); await put('characters', ch); navBack(); toast('저장했어요'); }
+  else if (S.params.id) { // 임시 저장만 해 둔 새 캐릭터: 등록하면 첫 대화를 엶
+    const ch = charById(S.params.id); Object.assign(ch, f, { id: ch.id }); await put('characters', ch);
+    const c = makeChat(ch, 0); S.chats.push(c); await saveChat(c);
+    S.stack = []; S.view = 'chat'; S.params = { chatId: c.id }; render(); toast('캐릭터를 등록했어요');
+    if (introsOf(ch).length > 1) startNewChatPick(ch, c); else askUserProfile(ch, c);
+  }
   else {
     const ch = { ...f, id: uid(), createdAt: Date.now() }; S.chars.push(ch); await put('characters', ch);
     const c = makeChat(ch, 0); S.chats.push(c); await saveChat(c);
@@ -1509,6 +1563,7 @@ VIEWS.settings = m => {
   const st = S.settings, prov = st.provider;
   m.innerHTML = `${bar('설정')}
   <div class="scroll"><div class="form-wrap pad">
+    <div class="card"><div class="field" style="margin:0"><label>화면 테마</label><div class="seg">${[['light', '라이트 · 민트'], ['dark', '다크 · 리핀'], ['auto', '자동']].map(([v, n]) => `<button type="button" data-act="appTheme" data-v="${v}" class="${(st.appTheme || 'light') === v ? 'on' : ''}">${n}</button>`).join('')}</div></div></div>
     <div class="card">
       <div class="field"><label for="s-prov">AI 제공사</label><select id="s-prov">${Object.entries(PROVIDERS).map(([k, v]) => `<option value="${k}" ${k === prov ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
       ${prov === 'custom' ? `<div class="field"><label for="s-base">서버 주소 (Base URL)</label><input type="text" id="s-base" value="${esc(st.baseUrl)}" placeholder="예: https://내서버/v1"><span class="hint">/chat/completions 앞부분까지 입력해요.</span></div>` : ''}
@@ -2033,6 +2088,12 @@ const A = {
   },
   clearAvatar: () => { S.params.draft.avatar = ''; $('#avPrev').innerHTML = avatar({ name: $('#f-name')?.value }, 'lg'); },
   saveChar: () => saveChar(),
+  saveDraftChar: async () => {
+    const f = readCharForm(); if (!f.name.trim()) { toast('이름을 입력해 주세요', true); return; }
+    if (S.params.id) { const ch = charById(S.params.id); Object.assign(ch, clone(f), { id: ch.id }); await put('characters', ch); }
+    else { const ch = { ...clone(f), id: uid(), createdAt: Date.now() }; S.chars.push(ch); await put('characters', ch); S.params.id = ch.id; }
+    renderKeep(); renderSide?.(); toast('임시 저장했어요');
+  },
   delChar: async d => {
     const ch = charById(d.id); if (!confirm(`‘${ch.name}’와 이 캐릭터의 모든 대화를 삭제할까요?`)) return;
     for (const c of S.chats.filter(c => c.charId === d.id)) await del('chats', c.id);
@@ -2092,6 +2153,8 @@ const A = {
   },
   // --- 설정 ---
   toggleKey: (d, el) => { const i = $('#s-key'); i.type = i.type === 'password' ? 'text' : 'password'; el.textContent = i.type === 'password' ? '보기' : '숨기기'; },
+  appTheme: async d => { S.settings.appTheme = d.v; await saveSettings(); applyAppTheme(); render(); },
+  toggleDark: async () => { S.settings.appTheme = appDark() ? 'light' : 'dark'; await saveSettings(); applyAppTheme(); render(); },
   saveSettings: async () => { readSettingsForm(); await saveSettings(); toast('설정을 저장했어요'); },
   resetPrompt: () => { $('#s-gp').value = DEFAULT_GLOBAL_PROMPT; },
   loadModels: async (d, el) => {
@@ -2191,7 +2254,7 @@ async function loadAll() {
 }
 (async () => {
   try { if (navigator.storage?.persist) navigator.storage.persist(); } catch { }
-  await loadAll();
+  await loadAll(); applyAppTheme();
   history.replaceState({ d: 0 }, '');
   render();
   if (!window.Capacitor && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
