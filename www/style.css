@@ -201,3 +201,4 @@ textarea{resize:vertical;min-height:80px}
 .ph-photo{background:linear-gradient(135deg,#DDF0FC,#D9F6F2);border-radius:12px;min-height:110px;padding:10px;font-size:12px;display:flex;flex-direction:column;gap:6px;color:#2A3B44}
 .ph-photo span{font-size:22px}
 .navrow.four button{font-size:11px}
+.hint{font-size:12px;color:var(--muted)}

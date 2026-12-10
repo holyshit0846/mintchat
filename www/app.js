@@ -463,7 +463,7 @@ function activeLore(ch, hist) {
   for (const b of books) for (const e of b.entries || []) {
     if (e.enabled === false || !e.content?.trim()) continue;
     const keys = String(e.keys || '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
-    if (e.constant || keys.some(k => scan.includes(k))) hits.push({ ...e, book: b.name });
+    if (b.allConstant || e.constant || keys.some(k => scan.includes(k))) hits.push({ ...e, book: b.name });
   }
   return hits.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
 }
@@ -922,7 +922,7 @@ VIEWS.lores = m => {
   <div class="scroll"><div class="form-wrap pad">
     <p class="muted">대화에 <b>키워드</b>가 나오면 해당 설정이 자동으로 프롬프트에 들어가요. 캐릭터 편집 화면에서 연결하거나, ‘모든 캐릭터에 적용’을 켜세요.</p>
     <div class="row" style="margin-bottom:14px"><button class="btn sub grow" data-act="loreCsvNew">📥 CSV로 로어북 만들기</button><button class="btn ghost" data-act="loreCsvTemplate">CSV 양식 받기</button></div>
-    ${S.lores.map(b => `<div class="card" style="cursor:pointer" data-act="editLore" data-id="${b.id}"><b>${esc(b.name)}</b> ${b.global ? '<span class="tag mint">모든 캐릭터</span>' : ''}
+    ${S.lores.map(b => `<div class="card" style="cursor:pointer" data-act="editLore" data-id="${b.id}"><b>${esc(b.name)}</b> ${b.global ? '<span class="tag mint">모든 캐릭터</span>' : ''}${b.allConstant ? '<span class="tag">전부 항상 포함</span>' : ''}
       <div class="muted">항목 ${b.entries?.length || 0}개 · 연결된 캐릭터 ${S.chars.filter(c => (c.loreIds || []).includes(b.id)).map(c => esc(c.name)).join(', ') || '없음'}</div></div>`).join('') || `<div class="empty"><div class="big">📖</div>로어북이 없어요.<br><br><button class="btn" data-act="newLore">새 로어북</button></div>`}
   </div></div>`;
 };
@@ -932,7 +932,9 @@ VIEWS.lore = m => {
   <div class="scroll"><div class="form-wrap pad">
     <p class="muted">항목 ${d.entries.length}개</p>
     <div class="field"><label for="l-name">로어북 이름</label><input type="text" id="l-name" value="${esc(d.name)}"></div>
-    <label class="switch" style="margin-bottom:16px"><input type="checkbox" id="l-global" ${d.global ? 'checked' : ''}> 모든 캐릭터에 적용</label>
+    <label class="switch" style="margin-bottom:8px"><input type="checkbox" id="l-global" ${d.global ? 'checked' : ''}> 모든 캐릭터에 적용</label>
+    <label class="switch" style="margin-bottom:4px"><input type="checkbox" id="l-allconst" ${d.allConstant ? 'checked' : ''}> 이 로어북의 모든 항목 항상 포함</label>
+    <p class="hint" style="margin:0 0 16px 26px">켜면 키워드와 상관없이 모든 항목이 매번 AI에게 전달돼요.</p>
     ${d.entries.map((e, i) => `<div class="card lore-entry" data-eid="${e.id}">
       <div class="row" style="margin-bottom:8px"><input type="text" class="e-title grow" value="${esc(e.title || '')}" placeholder="항목 ${i + 1} 제목 (선택)">
         <label class="switch"><input type="checkbox" class="e-on" ${e.enabled !== false ? 'checked' : ''}> 사용</label>
@@ -948,7 +950,7 @@ VIEWS.lore = m => {
 };
 function readLoreForm() {
   const d = S.params.draft;
-  d.name = $('#l-name').value; d.global = $('#l-global').checked;
+  d.name = $('#l-name').value; d.global = $('#l-global').checked; d.allConstant = $('#l-allconst').checked;
   d.entries = $$('.lore-entry').map(c => ({ id: c.dataset.eid, title: $('.e-title', c).value.trim(), keys: $('.e-keys', c).value, content: $('.e-content', c).value, enabled: $('.e-on', c).checked, constant: $('.e-const', c).checked, order: d.entries.find(e => e.id === c.dataset.eid)?.order ?? 100 }));
   return d;
 }
@@ -1001,7 +1003,7 @@ function csvToEntries(rows) {
     id: uid(), title: get(r, 'title'),
     keys: get(r, 'keys').split(/[,，|/;、\n]+/).map(s => s.trim()).filter(Boolean).join(', '),
     content: get(r, 'content'),
-    constant: idx.constant != null ? truthy(get(r, 'constant')) : false,
+    constant: idx.constant != null ? truthy(get(r, 'constant')) : true, // 열이 없으면 기본 '항상 포함'
     enabled: idx.enabled != null && get(r, 'enabled') !== '' ? truthy(get(r, 'enabled')) : true,
     order: idx.order != null && get(r, 'order') !== '' && !isNaN(+get(r, 'order')) ? +get(r, 'order') : 100,
   })).filter(e => e.content || e.keys);
