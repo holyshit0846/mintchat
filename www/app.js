@@ -1080,7 +1080,7 @@ VIEWS.char = m => {
       <div class="field"><label>이 인트로의 상황 (선택)</label><textarea class="i-sit" rows="2" placeholder="이 시작에만 해당하는 상황 설명">${escT(it.situation)}</textarea></div>
       <div class="ilabel"><span>첫 장면</span><span class="icount">${introLen(it)} / ${INTRO_MAX.toLocaleString()}</span></div>
       <div class="iblks">${it.blocks.map((b, bi) => introBlockHTML(it, b, bi, ch)).join('')}</div>
-      <div class="iadd">${['char', 'user', 'narr', 'img'].map(t => `<button class="chipbtn" data-act="iblkAdd" data-id="${it.id}" data-t="${t}">${BLK[t]} +</button>`).join('')}</div></div></div>`).join('')}
+      <div class="iadd">${['char', 'user', 'narr', 'img'].map(t => `<button class="chipbtn" data-act="iblkAdd" data-id="${it.id}" data-t="${t}">${BLK[t]} +</button>`).join('')}</div></div>`).join('')}
     <button class="btn sub" style="width:100%;margin-bottom:16px" data-act="addIntro">${I.plus} 인트로 추가</button>
     <div class="field"><label for="f-startChoices">시작 선택지 (선택)</label><textarea id="f-startChoices" rows="3" placeholder="한 줄에 하나씩. 대화 시작 때 버튼으로 보여요.">${escT(ch.startChoices || '')}</textarea><span class="hint">예: *모른 척 지나간다* / "오랜만이야." / 우산을 씌워준다</span></div>`)}
   ${pane('스타일', `
