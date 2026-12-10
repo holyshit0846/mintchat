@@ -493,7 +493,7 @@ function introMessages(ch, intro) {
       id: uid(), role: b.type === 'user' ? 'user' : 'assistant', kind: b.type === 'narr' ? 'narr' : undefined,
       swipes: [b.type === 'img' ? `<img:${b.tag}>` : String(b.text).trim()], sel: 0, t: Date.now() + i }));
   } else msgs = intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim()], sel: 0, t: Date.now() }] : [];
-  const lastA = [...msgs].reverse().find(m => m.role === 'assistant' && m.kind !== 'narr') || [...msgs].reverse().find(m => m.role === 'assistant');
+  const lastA = [...msgs].reverse().find(m => m.role === 'assistant'); // 상태창은 인트로의 맨 마지막 말풍선 아래에
   if (st && lastA) lastA.swipes[0] += st;
   return msgs;
 }
@@ -668,7 +668,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
   ].join('\n'), ch).trim();
   const recent = hist.slice(-Math.max(2, st.contextCount));
   const maxTokens = r.length === '길게' ? Math.max(st.maxTokens, 2500) : st.maxTokens;
-  return { system, messages: recent.map(m => ({ role: m.role, content: sub(m.kind === 'narr' ? blocksToMes([{ type: 'narr', text: m.swipes[m.sel] }]) : m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch) })), lore, maxTokens };
+  return { system, messages: recent.map(m => ({ role: m.role, content: sub(m.kind === 'narr' ? blocksToMes([{ type: 'narr', text: bodyOf(m.swipes[m.sel]) }]) : m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch) })), lore, maxTokens };
 }
 function normalizeTurns(msgs) {
   const out = [];

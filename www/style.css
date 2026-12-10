@@ -336,3 +336,4 @@ textarea{resize:vertical;min-height:80px}
 
 .tk-sub{font-size:12px;color:var(--muted);font-weight:600;padding:14px 2px 2px}
 .tk-wrap{padding:0 16px 16px}
+.m.narr .body>div[id^="st-"]{width:100%;text-align:left}
