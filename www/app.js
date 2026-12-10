@@ -460,6 +460,25 @@ function bar(title, right = '', backBtn = true) {
   return `<div class="bar">${backBtn ? `<button class="ib" data-act="back" aria-label="뒤로">${I.back}</button>` : ''}<h2>${title}</h2>${right}</div>`;
 }
 const VIEWS = {};
+function shortModel() { const id = (S.settings.models[S.settings.provider] || '').replace(/^models\//, '').replace(/^[^/]+\//, ''); return id ? (id.length > 16 ? id.slice(0, 15) + '…' : id) : '모델 없음'; }
+function rememberModel(prov, id) { if (!id) return; const r = (S.settings.recentModels ||= []).filter(x => !(x.p === prov && x.id === id)); r.unshift({ p: prov, id }); S.settings.recentModels = r.slice(0, 8); }
+function findRun(q) {
+  const chat = curChat(), ch = charById(chat.charId); q = (q || '').trim(); S.find.q = q;
+  S.find.hits = q ? chat.messages.filter(m => sub(m.swipes[m.sel] || '', ch).toLowerCase().includes(q.toLowerCase())).map(m => m.id).reverse() : []; S.find.i = 0;
+  findShow();
+}
+function findShow() {
+  $$('.m.hit').forEach(e => e.classList.remove('hit', 'flash'));
+  const n = $('#findN'); if (n) n.textContent = S.find.hits.length ? `${S.find.i + 1}/${S.find.hits.length}` : S.find.q ? '0건' : '';
+  S.find.hits.forEach(id => document.getElementById('m-' + id)?.classList.add('hit'));
+  const el = document.getElementById('m-' + S.find.hits[S.find.i]); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); }
+}
+function timelinesSheet() {
+  const chat = curChat(), ch = charById(chat.charId), cs = S.chats.filter(c => c.charId === ch.id).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  sheet('시간선', `<div class="pad tl-list"><button class="btn sub" style="width:100%" data-act="tlNew">＋ 새 시간선 시작</button>
+    ${cs.map(c => { const last = c.messages.at(-1), turns = c.messages.filter(m => m.role === 'user').length; return `<div class="tl ${c.id === chat.id ? 'on' : ''}"><button class="tl-main" data-act="tlOpen" data-id="${c.id}"><b>${esc(c.title)}${c.id === chat.id ? ' <span class="tl-now">지금</span>' : ''}</b><small>${turns}턴 · 메시지 ${c.messages.length}개 · ${fmtDate(c.updatedAt || c.createdAt)}</small><small class="tl-last">${esc(last ? sub(bodyOf(last.swipes[last.sel]), ch).replace(/[*"]/g, '').slice(0, 70) : '')}</small></button>
+      <div class="tl-acts"><button class="ib" data-act="renameChat" data-id="${c.id}" aria-label="이름 변경">✎</button><button class="ib" data-act="exportChat" data-id="${c.id}" aria-label="내보내기">⇩</button>${c.id === chat.id ? '' : `<button class="ib" data-act="tlDel" data-id="${c.id}" aria-label="삭제">🗑</button>`}</div></div>`; }).join('')}</div>`, 'wide');
+}
 function renderMain() {
   const m = $('#main');
   if (S.view === 'home') {
@@ -496,13 +515,14 @@ function renderChat(m) {
   const chat = curChat(); if (!chat) { navBack(); return; }
   const ch = charById(chat.charId);
   S.ctxUser = chat.userProfile || null;
+  if (S.find && S.find.chatId !== chat.id) S.find = null;
   if (S.bgmChar && S.bgmChar !== ch.id) stopBgm();
   const cap = S.capture;
   const head = cap
     ? bar(`${cap.ids.size}개 선택됨`, `<button class="btn sm ghost" data-act="capAll">전체</button><button class="btn sm" data-act="capNext" ${cap.ids.size ? '' : 'disabled'}>다음</button>`)
     : bar(`<span class="row" style="flex-wrap:nowrap;gap:10px;cursor:pointer" data-act="editChar" data-id="${ch.id}">${avatar(ch, 'sm')}<span style="overflow:hidden;text-overflow:ellipsis">${esc(ch.name)}</span></span>`,
-      `${ch.bgm?.data ? `<button class="ib" data-act="bgm" aria-label="배경음악" title="배경음악">${S.bgmChar === ch.id ? '⏸' : '🎵'}</button>` : ''}<button class="ib" data-act="chatMenu" aria-label="대화 메뉴">${I.more}</button>`);
-  m.innerHTML = `${head}
+      `<button class="mdl" data-act="modelQuick" title="모델 바꾸기"><i></i>${esc(shortModel())}</button><button class="ib" data-act="findOpen" aria-label="대화 검색">🔍</button>${ch.bgm?.data ? `<button class="ib" data-act="bgm" aria-label="배경음악" title="배경음악">${S.bgmChar === ch.id ? '⏸' : '🎵'}</button>` : ''}<button class="ib" data-act="chatMenu" aria-label="대화 메뉴">${I.more}</button>`);
+  m.innerHTML = `${head}${S.find && !cap ? `<div class="findbar"><input id="findQ" type="search" placeholder="대화에서 찾기" value="${esc(S.find.q)}" aria-label="대화에서 찾기"><span class="muted" id="findN">${S.find.hits.length ? `${S.find.i + 1}/${S.find.hits.length}` : S.find.q ? '0건' : ''}</span><button class="ib" data-act="findStep" data-d="-1" aria-label="이전 결과">↑</button><button class="ib" data-act="findStep" data-d="1" aria-label="다음 결과">↓</button><button class="ib" data-act="findClose" aria-label="검색 닫기">✕</button></div>` : ''}
   <div class="scroll chatbg" id="chatScroll"><div class="msgs" id="msgs"></div></div>
   ${cap ? '<div class="composer"><div class="muted" style="text-align:center">캡처할 메시지를 눌러 고르세요</div></div>' : `<div class="composer rfc">
     <div class="chips" id="chips"></div>
@@ -1880,7 +1900,7 @@ VIEWS.settings = m => {
 };
 function readSettingsForm() {
   const st = S.settings, prov = st.provider;
-  st.keys[prov] = $('#s-key').value.trim(); st.models[prov] = $('#s-model').value.trim();
+  st.keys[prov] = $('#s-key').value.trim(); st.models[prov] = $('#s-model').value.trim(); rememberModel(prov, st.models[prov]);
   if ($('#s-base')) st.baseUrl = $('#s-base').value.trim();
   st.temperature = +$('#s-temp').value; st.maxTokens = Math.max(64, +$('#s-max').value || 1500);
   st.contextCount = Math.max(2, +$('#s-ctx').value || 40); st.loreScan = Math.max(1, +$('#s-scan').value || 6);
@@ -2078,7 +2098,24 @@ const A = {
       <button class="item" data-act="previewPrompt">🔍 이번에 보낼 프롬프트 보기</button>
       <button class="item" data-act="renameChat" data-id="${chat.id}">🏷 대화 이름 변경</button></div>`);
   },
-  chatList: d => { closeSheet(); go('chats', { charId: d.id }); },
+  chatList: () => timelinesSheet(),
+  tlOpen: d => { closeSheet(); if (d.id !== S.params.chatId) go('chat', { chatId: d.id }); },
+  tlNew: async () => { closeSheet(); const chat = curChat(); await startNewChat(charById(chat.charId), true); },
+  tlDel: async d => { if (!confirm('이 시간선을 삭제할까요? 되돌릴 수 없어요.')) return; S.chats = S.chats.filter(c => c.id !== d.id); await del('chats', d.id); timelinesSheet(); },
+  findOpen: () => { S.find = S.find || { q: '', hits: [], i: 0, chatId: S.params.chatId }; renderChat($('#main')); setTimeout(() => $('#findQ')?.focus(), 30); },
+  findClose: () => { S.find = null; $$('.m.hit').forEach(e => e.classList.remove('hit')); renderChat($('#main')); },
+  findStep: d => { if (!S.find?.hits.length) return; S.find.i = (S.find.i + (+d.d) + S.find.hits.length) % S.find.hits.length; findShow(); },
+  modelQuick: () => { const st = S.settings, prov = st.provider, cur = st.models[prov];
+    const rec = (st.recentModels || []).filter(x => PROVIDERS[x.p]);
+    sheet('모델 바꾸기', `<div class="pad"><div class="mq-cur"><span class="muted">지금</span><b>${esc(cur || '모델 없음')}</b><small class="muted">${esc(PROVIDERS[prov]?.name || '')}</small></div>
+      ${rec.length ? `<div class="mq-h">최근 쓴 모델</div><div class="mq-list">${rec.map((x, i) => `<button class="mq ${x.p === prov && x.id === cur ? 'on' : ''}" data-act="mqPick" data-p="${x.p}" data-id="${esc(x.id)}"><b>${esc(x.id)}</b><small>${esc(PROVIDERS[x.p].name)}${st.keys[x.p] || x.p === 'custom' ? '' : ' · 키 없음'}</small></button>`).join('')}</div>` : ''}
+      <div class="mq-h">${esc(PROVIDERS[prov]?.name || '')}의 모델</div><div id="mqAll"><button class="btn sub" style="width:100%" data-act="mqLoad">목록 불러오기</button></div>
+      <button class="btn ghost" style="width:100%;margin-top:10px" data-act="nav" data-v="settings">API 설정 열기</button></div>`, 'wide'); },
+  mqLoad: async () => { const box = $('#mqAll'); box.innerHTML = loading('모델 목록을 불러오는 중…');
+    try { const ids = await listModels(); box.innerHTML = `<input type="search" id="mqQ" placeholder="모델 이름으로 찾기" aria-label="모델 찾기"><div class="mq-list" id="mqL">${ids.map(id => `<button class="mq ${id === S.settings.models[S.settings.provider] ? 'on' : ''}" data-act="mqPick" data-p="${S.settings.provider}" data-id="${esc(id)}"><b>${esc(id)}</b></button>`).join('') || '<p class="hint">불러온 모델이 없어요.</p>'}</div>`; }
+    catch (e) { box.innerHTML = `<p class="hint">목록을 불러오지 못했어요: ${esc(e.message)}</p>`; } },
+  mqPick: async d => { const st = S.settings; if (d.p !== 'custom' && !st.keys[d.p]) return toast(`${PROVIDERS[d.p].name} API 키가 없어요. 설정에서 먼저 넣어 주세요.`, true);
+    st.provider = d.p; st.models[d.p] = d.id; rememberModel(d.p, d.id); await saveSettings(); closeSheet(); renderChat($('#main')); toast(`${d.id}(으)로 바꿨어요`); },
   newChatHere: async () => { closeSheet(); const chat = curChat(); if (confirm('새 대화를 시작할까요? 지금 대화는 대화 목록에 남아요.')) await startNewChat(charById(chat.charId), true); },
   newChatFor: async d => { await startNewChat(charById(d.id), false); },
   previewPrompt: () => {
@@ -2622,8 +2659,9 @@ document.addEventListener('change', async e => {
   if (t.id === 'cs-engine') { const h = $('#cs-eng-d'); if (h) h.textContent = ENGINES[t.value] || ''; }
 });
 document.addEventListener('change', e => { if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar(); });
+document.addEventListener('keydown', e => { if (e.target.id === 'findQ' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); clearTimeout(S.findT); if (S.find.q !== e.target.value.trim()) findRun(e.target.value); else A.findStep({ d: e.shiftKey ? -1 : 1 }); } if (e.target.id === 'findQ' && e.key === 'Escape') A.findClose(); });
 document.addEventListener('keydown', e => { if (e.target.id === 'ie-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); A.ieSend(); } });
-document.addEventListener('input', e => { if (e.target.id === 'cs-note') { const n = $('#cs-note-n'); if (n) n.textContent = e.target.value.length; } if (e.target.id === 'bm-memo') { const n = $('#bm-n'); if (n) n.textContent = e.target.value.length; } });
+document.addEventListener('input', e => { if (e.target.id === 'findQ') { clearTimeout(S.findT); const v = e.target.value; S.findT = setTimeout(() => findRun(v), 200); } if (e.target.id === 'mqQ') { const q = e.target.value.toLowerCase(); $$('#mqL .mq').forEach(b => b.hidden = !b.dataset.id.toLowerCase().includes(q)); } if (e.target.id === 'cs-note') { const n = $('#cs-note-n'); if (n) n.textContent = e.target.value.length; } if (e.target.id === 'bm-memo') { const n = $('#bm-n'); if (n) n.textContent = e.target.value.length; } });
 document.addEventListener('input', e => {
   if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar();
   if (e.target.classList?.contains('iblk-ta')) {
