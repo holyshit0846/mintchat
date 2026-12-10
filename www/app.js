@@ -2,11 +2,11 @@
 /* 민트챗 v2 — 개인용 캐릭터챗 (웹 + Android/Capacitor 공용) */
 
 // ================= 저장소(IndexedDB) =================
-const DB_NAME = 'mintchat', STORES = ['characters', 'lorebooks', 'personas', 'chats', 'meta'];
+const DB_NAME = 'mintchat', STORES = ['characters', 'lorebooks', 'personas', 'chats', 'meta', 'worlds'];
 let dbp;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
-    const r = indexedDB.open(DB_NAME, 1);
+    const r = indexedDB.open(DB_NAME, 2);
     r.onupgradeneeded = () => { for (const s of STORES) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' }); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
@@ -84,7 +84,7 @@ const DEFAULT_SETTINGS = {
   temperature: 0.9, maxTokens: 1500, contextCount: 40, loreScan: 6, activePersona: null,
   globalPrompt: DEFAULT_GLOBAL_PROMPT, notes: null, shortcuts: null, look: {}, autoMemory: true,
 };
-const S = { chars: [], lores: [], personas: [], chats: [], settings: { ...DEFAULT_SETTINGS }, view: 'home', params: {}, stack: [], gen: null, selMsg: null, editMsg: null, capture: null, chips: null, busy: {} };
+const S = { worlds: [], chars: [], lores: [], personas: [], chats: [], settings: { ...DEFAULT_SETTINGS }, view: 'home', params: {}, stack: [], gen: null, selMsg: null, editMsg: null, capture: null, chips: null, busy: {} };
 
 // ================= 유틸 =================
 const $ = (q, r = document) => r.querySelector(q);
@@ -347,10 +347,11 @@ function renderSide() {
     <div class="sec">캐릭터</div>
     <div class="list">${chars.length ? chars.map(c => { const l = lastMsgOf(c.id); return `
       <button class="item ${cur === c.id ? 'on' : ''}" data-act="openChar" data-id="${c.id}">${avatar(c)}
-        <div class="tx"><div class="t">${esc(c.name)}</div><div class="s">${esc(l ? sub(bodyOf(l.text), c).replace(/\*/g, '').replace(/\s+/g, ' ') : (c.tagline || '대화를 시작해 보세요'))}</div></div></button>`; }).join('')
+        <div class="tx"><div class="t">${esc(c.name)}${worldById(c.worldId) ? ` <span class="wtag">${esc(worldById(c.worldId).name)}</span>` : ''}</div><div class="s">${esc(l ? sub(bodyOf(l.text), c).replace(/\*/g, '').replace(/\s+/g, ' ') : (c.tagline || '대화를 시작해 보세요'))}</div></div></button>`; }).join('')
       : `<div class="empty"><div class="big">🫧</div>아직 캐릭터가 없어요.<br><br><button class="btn" data-act="newChar">${I.plus} 첫 캐릭터 만들기</button><br><br><span class="muted">SillyTavern 등에서 쓰던 PNG/JSON 캐릭터 카드도 가져올 수 있어요.</span></div>`}</div>
   </div>
-  <div class="navrow four">
+  <div class="navrow five">
+    <button data-act="nav" data-v="worlds"><span class="nv-ic">🌍</span>세계관</button>
     <button data-act="nav" data-v="lores">${I.book}로어북</button>
     <button data-act="nav" data-v="notes">${I.note}유저노트</button>
     <button data-act="nav" data-v="personas">${I.user}페르소나</button>
@@ -570,6 +571,12 @@ function activeLore(ch, hist) {
   const scan = hist.slice(-Math.max(1, S.settings.loreScan)).map(m => m.swipes[m.sel] || '').join('\n').toLowerCase();
   const books = S.lores.filter(b => b.global || (ch.loreIds || []).includes(b.id));
   const hits = [];
+  const wd = worldById(ch.worldId);
+  for (const e of wd?.lore || []) {
+    if (e.enabled === false || !e.content?.trim()) continue;
+    const keys = String(e.keys || '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
+    if (wd.loreAllConst || e.constant || keys.some(k => scan.includes(k))) hits.push({ ...e, book: wd.name });
+  }
   for (const e of ch.lore || []) {
     if (e.enabled === false || !e.content?.trim()) continue;
     const keys = String(e.keys || '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
@@ -614,7 +621,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
   const enabledNotes = [...notes(), ...(ch.notes || [])].filter(n => n.on !== false && n.content?.trim());
   const system = sub([
     `너는 지금부터 "{{char}}"이(가) 되어 {{user}}와 롤플레이 대화를 이어간다.\n`,
-    sec('세계관', ch.world),
+    sec('세계관', [worldById(ch.worldId)?.desc, ch.world].filter(x => x && x.trim()).join('\n\n')),
     sec('{{char}} 설정', ch.description),
     sec('{{char}} 성격', ch.personality),
     sec('{{char}} 말투', ch.speech),
@@ -939,7 +946,7 @@ VIEWS.chats = m => {
 const CHAR_FIELDS = [
   ['name', '이름', 'text', '대화창과 프롬프트에 쓰이는 이름이에요.'],
   ['tagline', '한 줄 소개', 'text', '목록에 보이는 짧은 소개 (프롬프트에는 안 들어가요).'],
-  ['world', '세계관', 'area', '이야기의 무대가 되는 세계. 시대, 장소, 사회 구조, 규칙 등. 매번 AI에게 전달돼요. 키워드가 나올 때만 넣을 세부 설정은 로어북 탭에 쓰세요.', 7],
+  ['world', '세계관 직접 쓰기', 'area', '세계관을 불러오지 않고 여기에 바로 써도 되고, 불러온 세계관에 이 캐릭터만의 내용을 덧붙여도 돼요. 매번 AI에게 전달돼요.', 5],
   ['description', '캐릭터 설정', 'area', '외모, 나이, 직업, 배경, {{user}}와의 관계 등. {{char}}, {{user}}를 쓰면 이름으로 바뀌어요.', 8],
   ['personality', '성격', 'area', '', 4],
   ['speech', '말투', 'area', '예: 반말, 짧고 툭툭 던지는 말투, 사투리, 자주 쓰는 말버릇', 3],
@@ -984,7 +991,7 @@ VIEWS.char = m => {
   ${pane('정보', `
     <div class="hero"><div id="avPrev">${avatar({ name: ch.name, avatar: ch.avatar }, 'lg')}</div>
       <div class="row"><button class="btn sm sub" data-act="pickAvatar">이미지 선택</button>${ch.avatar ? '<button class="btn sm ghost" data-act="clearAvatar">이미지 삭제</button>' : ''}</div></div>
-    ${CHAR_FIELDS.filter(f => f[0] !== 'scenario').map(fieldHTML(ch)).join('')}
+    ${CHAR_FIELDS.filter(f => f[0] !== 'scenario').map(f => f[0] === 'world' ? worldPickerHTML(ch) + fieldHTML(ch)(f) : fieldHTML(ch)(f)).join('')}
     <div class="field"><label for="f-tags">장르 · 해시태그</label><input type="text" id="f-tags" value="${esc(ch.tags || '')}" placeholder="예: 로맨스, 현대물, 아이돌"><span class="hint">목록에서 캐릭터를 구분하는 용도예요. 프롬프트에는 들어가지 않아요.</span></div>`)}
   ${pane('인트로', `
     ${fieldHTML(ch)(CHAR_FIELDS.find(f => f[0] === 'scenario'))}
@@ -1118,6 +1125,7 @@ VIEWS.wizard = m => {
     <p class="muted">태그를 고르면 AI가 설정, 말투, 첫 메시지, 시작 선택지까지 써줘요. 만든 뒤 자유롭게 고칠 수 있어요.</p>
     ${Object.entries(WIZ_TAGS).map(([k, tags]) => `<div class="field"><label>${k} 태그</label><div class="tags" data-k="${k}">${[...new Set([...tags, ...w[k]])].map(t => `<button type="button" class="tagbtn ${w[k].includes(t) ? 'on' : ''}" data-act="wizTag" data-k="${k}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
       <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input type="text" class="wiz-custom" data-k="${k}" placeholder="직접 입력"><button class="btn sm sub" data-act="wizAdd" data-k="${k}">추가</button></div></div>`).join('')}
+    ${S.worlds.length ? `<div class="field"><label>세계관 (선택)</label><div class="tags">${S.worlds.map(x => `<button type="button" class="tagbtn wizworld ${w.worldId === x.id ? 'on' : ''}" data-act="wizWorld" data-id="${x.id}">🌍 ${esc(x.name)}</button>`).join('')}</div><span class="hint">고르면 그 세계관 안의 인물로 만들고, 캐릭터에 세계관이 연결돼요.</span></div>` : ''}
     <div class="field"><label for="w-name">이름 (선택)</label><input type="text" id="w-name" value="${esc(w.name)}" placeholder="비워두면 AI가 지어요"></div>
     <div class="field"><label for="w-extra">더 원하는 점 (선택)</label><textarea id="w-extra" rows="3" placeholder="예: 겉으로는 차갑지만 나한테만 약한 마법사 스승">${escT(w.extra)}</textarea></div>
     <button class="btn" style="width:100%;margin-bottom:40px" data-act="wizGen">✨ 캐릭터 만들기</button>
@@ -1133,12 +1141,12 @@ async function wizGen() {
 - 장르: ${w.장르.join(', ') || '자유'}
 - {{user}}와의 관계: ${w.관계.join(', ') || '자유'}
 - 이름: ${w.name || 'AI가 어울리게 지을 것'}
-- 추가 요청: ${w.extra || '없음'}
+- 추가 요청: ${w.extra || '없음'}${worldById(w.worldId) ? `\n- 이 세계관 안의 인물로 만들 것 (world 항목에는 세계관을 반복하지 말고 이 인물 주변의 추가 설정만 짧게):\n${worldById(w.worldId).desc}` : ''}
 
 다음 JSON 하나만 출력해:
 {"name":"이름","tagline":"한 줄 소개(25자 이내)","world":"이야기의 무대가 되는 세계관 (시대·장소·사회 구조·규칙, 4~6문장)","description":"외모·나이·직업·배경·{{user}}와의 관계를 담은 설정 (8~12문장)","personality":"성격 (4~6문장, 겉과 속의 차이 포함)","speech":"말투 설명과 자주 쓰는 표현 예시","scenario":"이야기가 시작되는 상황 (3~4문장)","firstMes":"{{char}}가 먼저 건네는 첫 메시지. *행동 묘사*와 \\"대사\\"를 섞어 3~5문단","startChoices":["{{user}}가 고를 첫 반응 1","2","3"],"statusFields":"이 이야기에 어울리는 상태창 항목 4~6개를 쉼표로"}` }], 3500);
     const j = parseJSONLoose(out);
-    const draft = { name: j.name || w.name || '새 캐릭터', tagline: j.tagline || '', world: j.world || '', description: j.description || '', personality: j.personality || '', speech: j.speech || '', scenario: j.scenario || '',
+    const draft = { name: j.name || w.name || '새 캐릭터', tagline: j.tagline || '', world: j.world || '', worldId: w.worldId || undefined, description: j.description || '', personality: j.personality || '', speech: j.speech || '', scenario: j.scenario || '',
       intros: [{ id: uid(), title: '기본 인트로', situation: '', mes: j.firstMes || '' }], startChoices: (j.startChoices || []).join('\n'), statusOn: !!j.statusFields, statusFields: j.statusFields || '', examples: '', extra: '' };
     S.view = 'char'; S.params = { draft }; render(); toast('초안을 만들었어요. 확인하고 저장해 주세요');
   } catch (e) { S.params.busy = false; renderMain(); toast('생성 실패: ' + e.message, true); }
@@ -1356,7 +1364,9 @@ async function importCharFile() {
       card = JSON.parse(b64utf8(raw)); av = await fileToImage(f);
     } else card = JSON.parse(await f.text());
     let ch, book = null;
-    if (card.mintchat === 'character') { ch = { ...card.character }; book = card.lorebooks?.[0] || null; }
+    if (card.mintchat === 'character') { ch = { ...card.character }; book = card.lorebooks?.[0] || null;
+      if (card.world) { if (!worldById(card.world.id)) { S.worlds.push(card.world); await put('worlds', card.world); } ch.worldId = card.world.id; } else delete ch.worldId; }
+    else if (card.mintchat === 'world') { const w = { ...card.world }; if (worldById(w.id)) w.id = uid(); S.worlds.push(w); await put('worlds', w); renderSide(); toast(`‘${w.name}’ 세계관을 가져왔어요`); return; }
     else {
       const d = card.data || card, alts = d.alternate_greetings || [];
       const greets = [d.first_mes || d.char_greeting || '', ...alts].filter(s => s && s.trim());
@@ -1375,7 +1385,113 @@ async function importCharFile() {
 }
 
 // ================= 액션 =================
+// ================= 세계관 =================
+const worldById = id => S.worlds.find(w => w.id === id);
+function worldPickerHTML(ch) {
+  const w = worldById(ch.worldId);
+  return `<div class="field"><label>세계관 불러오기</label>
+    ${w ? `<div class="world-link">${w.cover ? `<img src="${esc(w.cover)}" alt="">` : '<span class="wl-ic">🌍</span>'}<div class="grow" style="min-width:0"><b>${esc(w.name)}</b><div class="muted wl-desc">${esc(w.desc || '')}</div></div>
+      <div class="wl-btns"><button class="btn sm ghost" data-act="pickWorld">바꾸기</button><button class="btn sm ghost" data-act="clearWorld">해제</button></div></div>
+      <span class="hint">연결된 세계관은 매번 AI에게 전달돼요. 세계관 메뉴에서 고치면 연결된 모든 캐릭터에 같이 반영돼요.</span>`
+      : `<button class="btn sub" style="width:100%" data-act="pickWorld">🌍 세계관 불러오기</button><span class="hint">세계관 메뉴에 만들어 둔 세계관을 이 캐릭터에 연결해요.</span>`}</div>`;
+}
+VIEWS.worlds = m => {
+  m.innerHTML = `${bar('세계관', `<button class="ib" data-act="newWorld" aria-label="새 세계관">${I.plus}</button>`)}
+  <div class="scroll"><div class="form-wrap pad">
+    <p class="muted">세계관을 따로 만들어 두고 여러 캐릭터를 붙일 수 있어요. 붙은 캐릭터와 대화하면 세계관 내용이 매번 AI에게 전달돼요.</p>
+    ${S.worlds.map(w => { const cs = S.chars.filter(c => c.worldId === w.id); return `<div class="card world-card" data-act="editWorld" data-id="${w.id}">
+      ${w.cover ? `<img class="wc-cover" src="${esc(w.cover)}" alt="">` : ''}
+      <div class="wc-body"><b>${esc(w.name)}</b><div class="muted wl-desc">${esc(w.desc || '설명 없음')}</div>
+      <div class="row" style="margin-top:8px;gap:4px">${cs.slice(0, 8).map(c => avatar(c, 'sm')).join('')}<span class="muted">캐릭터 ${cs.length}명 · 세부 설정 ${w.lore?.length || 0}개</span></div></div></div>`; }).join('')
+      || `<div class="empty"><div class="big">🌍</div>아직 세계관이 없어요.<br><br><button class="btn" data-act="newWorld">새 세계관 만들기</button></div>`}
+  </div></div>`;
+};
+VIEWS.world = m => {
+  const d = S.params.draft; if (!d) { navBack(); return; }
+  d.lore = d.lore || [];
+  const cs = S.chars.filter(c => c.worldId === d.id);
+  m.innerHTML = `${bar(S.params.isNew ? '새 세계관' : '세계관 수정', `<button class="btn sm" data-act="saveWorld">저장</button>`)}
+  <div class="scroll" id="worldScroll"><div class="form-wrap pad">
+    <div class="w-cover">${d.cover ? `<img src="${esc(d.cover)}" alt="">` : '<span>🌍</span>'}</div>
+    <div class="row" style="justify-content:center;margin-bottom:14px"><button class="btn sm sub" data-act="worldCover">대표 이미지</button>${d.cover ? '<button class="btn sm ghost" data-act="worldCoverDel">빼기</button>' : ''}</div>
+    <div class="field"><label for="wd-name">세계관 이름</label><input type="text" id="wd-name" value="${esc(d.name || '')}" placeholder="예: 앙상블 스퀘어"></div>
+    <div class="field"><label for="wd-desc">세계관 설명</label><textarea id="wd-desc" rows="9" placeholder="시대, 장소, 사회 구조, 규칙, 주요 단체 등. 붙은 캐릭터와 대화할 때 매번 AI에게 전달돼요.">${escT(d.desc || '')}</textarea></div>
+
+    <div class="sec0">이 세계관의 캐릭터 <span class="muted">${cs.length}명</span></div>
+    <div class="list card" style="padding:4px 0">${cs.map(c => `<div class="item" style="cursor:default">${avatar(c)}<div class="tx"><div class="t">${esc(c.name)}</div><div class="s">${esc(c.tagline || '')}</div></div><button class="btn sm ghost" data-act="detachChar" data-id="${c.id}">떼기</button></div>`).join('') || '<div class="muted" style="padding:12px 16px">아직 붙은 캐릭터가 없어요.</div>'}</div>
+    <div class="row" style="margin-bottom:20px"><button class="btn sub grow" data-act="attachSheet">기존 캐릭터 붙이기</button><button class="btn sub grow" data-act="newCharInWorld">새 캐릭터 만들기</button></div>
+
+    <div class="sec0">세부 설정 (로어북) <span class="muted">— 키워드가 나올 때 전달</span></div>
+    <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="wd-allconst" ${d.loreAllConst ? 'checked' : ''}> 모든 항목 항상 포함</label>
+    <div class="row" style="margin-bottom:10px"><button class="btn ghost grow" data-act="weCsv">CSV 가져오기</button><button class="btn ghost grow" data-act="weCsvExport" ${d.lore.length ? '' : 'disabled'}>CSV로 내보내기</button></div>
+    ${d.lore.map((e, i) => `<div class="card lore-entry we" data-eid="${e.id}">
+      <div class="row" style="margin-bottom:8px"><input type="text" class="e-title grow" value="${esc(e.title || '')}" placeholder="항목 ${i + 1} 이름">
+        <label class="switch"><input type="checkbox" class="e-on" ${e.enabled !== false ? 'checked' : ''}> 사용</label>
+        <label class="switch"><input type="checkbox" class="e-const" ${e.constant ? 'checked' : ''}> 항상 포함</label>
+        <button class="btn sm danger" data-act="weDel" data-id="${e.id}">삭제</button></div>
+      <div class="field"><label>키워드 (쉼표로 구분)</label><input type="text" class="e-keys" value="${esc(e.keys)}"></div>
+      <div class="field" style="margin:0"><label>내용</label><textarea class="e-content" rows="4">${escT(e.content)}</textarea></div></div>`).join('')}
+    <button class="btn sub" style="width:100%" data-act="weAdd">${I.plus} 항목 추가</button>
+    <div class="row" style="margin:20px 0 40px"><button class="btn grow" data-act="saveWorld">저장</button>${S.params.isNew ? '' : `<button class="btn ghost" data-act="exportWorld">내보내기</button><button class="btn danger" data-act="delWorld">삭제</button>`}</div>
+  </div></div>`;
+};
+function readWorldForm() {
+  const d = S.params.draft;
+  d.name = $('#wd-name').value.trim(); d.desc = $('#wd-desc').value; d.loreAllConst = $('#wd-allconst').checked;
+  d.lore = $$('.lore-entry.we').map(c => ({ id: c.dataset.eid, title: $('.e-title', c).value.trim(), keys: $('.e-keys', c).value, content: $('.e-content', c).value, enabled: $('.e-on', c).checked, constant: $('.e-const', c).checked, order: 100 }));
+  return d;
+}
+async function saveWorldDraft() {
+  const d = readWorldForm(); if (!d.name) { toast('세계관 이름을 입력해 주세요', true); return false; }
+  const i = S.worlds.findIndex(w => w.id === d.id); const obj = clone(d);
+  if (i >= 0) S.worlds[i] = obj; else S.worlds.push(obj);
+  await put('worlds', obj); S.params.isNew = false; return true;
+}
+const WA = {
+  newWorld: () => go('world', { isNew: true, draft: { id: uid(), name: '', desc: '', cover: '', lore: [], loreAllConst: false } }),
+  editWorld: d => go('world', { draft: clone(worldById(d.id)) }),
+  saveWorld: async () => { if (await saveWorldDraft()) { navBack(); toast('세계관을 저장했어요'); } },
+  delWorld: async () => {
+    const d = S.params.draft; const cs = S.chars.filter(c => c.worldId === d.id);
+    if (!confirm(`‘${d.name}’ 세계관을 삭제할까요?${cs.length ? ` 붙어 있던 캐릭터 ${cs.length}명은 세계관 연결만 풀려요.` : ''}`)) return;
+    for (const c of cs) { delete c.worldId; await put('characters', c); }
+    S.worlds = S.worlds.filter(w => w.id !== d.id); await del('worlds', d.id); navBack(); renderSide();
+  },
+  exportWorld: () => { const d = readWorldForm(); download(`${d.name || '세계관'}.world.json`.replace(/[\\/:*?"<>|]/g, '_'), JSON.stringify({ mintchat: 'world', version: 1, world: d }, null, 2)); },
+  worldCover: async () => { readWorldForm(); const f = await pickFile('image/*'); if (!f) return; S.params.draft.cover = await fileToImage(f, 900, false, 0.82); renderMain(); },
+  worldCoverDel: () => { readWorldForm(); S.params.draft.cover = ''; renderMain(); },
+  weAdd: () => { readWorldForm(); S.params.draft.lore.push({ id: uid(), title: '', keys: '', content: '', enabled: true, constant: false, order: 100 }); renderMain(); const sc = $('#worldScroll'); sc.scrollTop = sc.scrollHeight; },
+  weDel: d => { readWorldForm(); S.params.draft.lore = S.params.draft.lore.filter(e => e.id !== d.id); renderMain(); },
+  weCsv: async () => { readWorldForm(); try { const r = await loadLoreCSV(); if (!r) return; S.params.draft.lore = S.params.draft.lore.filter(e => e.keys.trim() || e.content.trim()).concat(r.entries); renderMain(); toast(`항목 ${r.entries.length}개를 추가했어요. 저장을 눌러야 반영돼요`); } catch (e) { toast('CSV 가져오기 실패: ' + e.message, true); } },
+  weCsvExport: () => { const d = readWorldForm(); download(`${d.name || '세계관'}_세부설정.csv`.replace(/[\\/:*?"<>|]/g, '_'), entriesToCSV(d.lore), 'text/csv'); },
+  attachSheet: () => {
+    readWorldForm(); const d = S.params.draft;
+    const cs = S.chars.filter(c => c.worldId !== d.id);
+    if (!cs.length) { toast('붙일 수 있는 캐릭터가 없어요'); return; }
+    sheet('어느 캐릭터를 붙일까요?', `<div class="list">${cs.map(c => { const ow = worldById(c.worldId); return `<button class="item" data-act="attachChar" data-id="${c.id}">${avatar(c, 'sm')}<div class="tx"><div class="t">${esc(c.name)}</div><div class="s">${ow ? `지금: ${esc(ow.name)} → 옮기기` : esc(c.tagline || '')}</div></div></button>`; }).join('')}</div>`);
+  },
+  attachChar: async d => {
+    closeSheet(); if (S.params.isNew && !(await saveWorldDraft())) return;
+    const c = charById(d.id); c.worldId = S.params.draft.id; await put('characters', c);
+    readWorldForm(); renderMain(); renderSide(); toast(`‘${c.name}’을(를) 붙였어요`);
+  },
+  detachChar: async d => { readWorldForm(); const c = charById(d.id); delete c.worldId; await put('characters', c); renderMain(); renderSide(); },
+  newCharInWorld: async () => { if (!(await saveWorldDraft())) return; go('char', { draft: { name: '', worldId: S.params.draft.id } }); },
+  // 캐릭터 편집 화면에서
+  pickWorld: () => {
+    readCharForm();
+    sheet('세계관 불러오기', S.worlds.length ? `<div class="list">${S.worlds.map(w => `<button class="item" data-act="setWorld" data-id="${w.id}"><span class="wl-ic sm">${w.cover ? `<img src="${esc(w.cover)}" alt="">` : '🌍'}</span><div class="tx"><div class="t">${esc(w.name)}</div><div class="s">${esc(w.desc || '')}</div></div></button>`).join('')}</div>
+      <div class="pad" style="padding-top:0"><button class="btn ghost" style="width:100%" data-act="worldsFromChar">세계관 메뉴에서 새로 만들기</button></div>`
+      : `<div class="pad"><p class="muted">아직 만든 세계관이 없어요.</p><button class="btn" style="width:100%" data-act="worldsFromChar">세계관 만들러 가기</button></div>`);
+  },
+  setWorld: d => { closeSheet(); S.params.draft.worldId = d.id; renderMain(); toast(`‘${worldById(d.id).name}’ 세계관을 연결했어요. 저장을 눌러야 반영돼요`); },
+  clearWorld: () => { readCharForm(); delete S.params.draft.worldId; renderMain(); },
+  worldsFromChar: () => { closeSheet(); go('worlds', {}); },
+  wizWorld: (d, el) => { S.params.w.worldId = S.params.w.worldId === d.id ? null : d.id; $$('.wizworld').forEach(b => b.classList.toggle('on', b.dataset.id === S.params.w.worldId)); },
+};
+
 const A = {
+  ...WA,
   back: () => navBack(),
   closeSheet: () => closeSheet(),
   nav: d => go(d.v),
@@ -1609,7 +1725,7 @@ const A = {
   },
   exportChar: d => {
     const ch = charById(d.id); const books = S.lores.filter(b => (ch.loreIds || []).includes(b.id));
-    download(`${ch.name}.mintchat.json`, JSON.stringify({ mintchat: 'character', version: 2, character: ch, lorebooks: books }, null, 2));
+    download(`${ch.name}.mintchat.json`, JSON.stringify({ mintchat: 'character', version: 3, character: ch, lorebooks: books, world: worldById(ch.worldId) || null }, null, 2));
   },
   // --- 로어북 ---
   loreCsvNew: async () => {
@@ -1681,7 +1797,7 @@ const A = {
   },
   exportAll: async () => {
     const st = clone(S.settings); if (!$('#s-withkey').checked) st.keys = {};
-    const data = { mintchat: 'backup', version: 2, exportedAt: new Date().toISOString(), characters: S.chars, lorebooks: S.lores, personas: S.personas, chats: S.chats, settings: st };
+    const data = { mintchat: 'backup', version: 2, exportedAt: new Date().toISOString(), characters: S.chars, worlds: S.worlds, lorebooks: S.lores, personas: S.personas, chats: S.chats, settings: st };
     const d = new Date(); download(`mintchat-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`, JSON.stringify(data));
   },
   importAll: async () => {
@@ -1689,8 +1805,8 @@ const A = {
     try {
       const data = JSON.parse(await f.text()); if (data.mintchat !== 'backup') throw new Error('민트챗 백업 파일이 아니에요');
       const mode = prompt('가져오기 방식\n1 = 합치기 (지금 데이터 유지 + 백업 추가/덮어쓰기)\n2 = 전부 바꾸기 (지금 데이터 삭제)', '1'); if (!['1', '2'].includes(mode)) return;
-      if (mode === '2') for (const s of ['characters', 'lorebooks', 'personas', 'chats']) await clearStore(s);
-      for (const [s, arr] of [['characters', data.characters], ['lorebooks', data.lorebooks], ['personas', data.personas], ['chats', data.chats]]) for (const x of arr || []) await put(s, x);
+      if (mode === '2') for (const s of ['characters', 'lorebooks', 'personas', 'chats', 'worlds']) await clearStore(s);
+      for (const [s, arr] of [['characters', data.characters], ['worlds', data.worlds], ['lorebooks', data.lorebooks], ['personas', data.personas], ['chats', data.chats]]) for (const x of arr || []) await put(s, x);
       if (data.settings) { const keys = { ...S.settings.keys, ...(data.settings.keys || {}) }; S.settings = { ...DEFAULT_SETTINGS, ...data.settings, keys, id: 'settings' }; await saveSettings(); }
       await loadAll(); S.stack = []; S.view = 'home'; S.params = {}; render(); toast('백업을 가져왔어요');
     } catch (e) { toast('가져오기 실패: ' + e.message, true); }
@@ -1741,7 +1857,7 @@ document.addEventListener('change', async e => {
 
 // ================= 시작 =================
 async function loadAll() {
-  [S.chars, S.lores, S.personas, S.chats] = await Promise.all(['characters', 'lorebooks', 'personas', 'chats'].map(all));
+  [S.chars, S.lores, S.personas, S.chats, S.worlds] = await Promise.all(['characters', 'lorebooks', 'personas', 'chats', 'worlds'].map(all));
   const meta = await all('meta'); const st = meta.find(x => x.id === 'settings');
   S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), keys: { ...(st?.keys || {}) }, models: { ...(st?.models || {}) } };
   for (const c of S.chats) if (!c.memory) c.memory = { summary: '', events: [], upto: 0 };
