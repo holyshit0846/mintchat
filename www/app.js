@@ -921,6 +921,7 @@ VIEWS.lores = m => {
   m.innerHTML = `${bar('로어북 (세계관)', `<button class="ib" data-act="newLore" aria-label="새 로어북">${I.plus}</button>`)}
   <div class="scroll"><div class="form-wrap pad">
     <p class="muted">대화에 <b>키워드</b>가 나오면 해당 설정이 자동으로 프롬프트에 들어가요. 캐릭터 편집 화면에서 연결하거나, ‘모든 캐릭터에 적용’을 켜세요.</p>
+    <div class="row" style="margin-bottom:14px"><button class="btn sub grow" data-act="loreCsvNew">📥 CSV로 로어북 만들기</button><button class="btn ghost" data-act="loreCsvTemplate">CSV 양식 받기</button></div>
     ${S.lores.map(b => `<div class="card" style="cursor:pointer" data-act="editLore" data-id="${b.id}"><b>${esc(b.name)}</b> ${b.global ? '<span class="tag mint">모든 캐릭터</span>' : ''}
       <div class="muted">항목 ${b.entries?.length || 0}개 · 연결된 캐릭터 ${S.chars.filter(c => (c.loreIds || []).includes(b.id)).map(c => esc(c.name)).join(', ') || '없음'}</div></div>`).join('') || `<div class="empty"><div class="big">📖</div>로어북이 없어요.<br><br><button class="btn" data-act="newLore">새 로어북</button></div>`}
   </div></div>`;
@@ -929,10 +930,11 @@ VIEWS.lore = m => {
   const d = S.params.draft;
   m.innerHTML = `${bar(S.params.id ? '로어북 수정' : '새 로어북', `<button class="btn sm" data-act="saveLore">저장</button>`)}
   <div class="scroll"><div class="form-wrap pad">
+    <p class="muted">항목 ${d.entries.length}개</p>
     <div class="field"><label for="l-name">로어북 이름</label><input type="text" id="l-name" value="${esc(d.name)}"></div>
     <label class="switch" style="margin-bottom:16px"><input type="checkbox" id="l-global" ${d.global ? 'checked' : ''}> 모든 캐릭터에 적용</label>
     ${d.entries.map((e, i) => `<div class="card lore-entry" data-eid="${e.id}">
-      <div class="row" style="margin-bottom:8px"><b class="grow">항목 ${i + 1}</b>
+      <div class="row" style="margin-bottom:8px"><input type="text" class="e-title grow" value="${esc(e.title || '')}" placeholder="항목 ${i + 1} 제목 (선택)">
         <label class="switch"><input type="checkbox" class="e-on" ${e.enabled !== false ? 'checked' : ''}> 사용</label>
         <label class="switch"><input type="checkbox" class="e-const" ${e.constant ? 'checked' : ''}> 항상 포함</label>
         <button class="btn sm danger" data-act="delEntry" data-id="${e.id}">삭제</button></div>
@@ -940,14 +942,80 @@ VIEWS.lore = m => {
       <div class="field" style="margin:0"><label>내용</label><textarea class="e-content" rows="4">${escT(e.content)}</textarea></div>
     </div>`).join('')}
     <button class="btn sub" style="width:100%" data-act="addEntry">${I.plus} 항목 추가</button>
+    <div class="row" style="margin-top:8px"><button class="btn ghost grow" data-act="loreCsvAppend">CSV에서 항목 추가</button><button class="btn ghost grow" data-act="loreCsvExport">CSV로 내보내기</button></div>
     <div class="row" style="margin:20px 0 40px"><button class="btn grow" data-act="saveLore">저장</button>${S.params.id ? `<button class="btn danger" data-act="delLore">로어북 삭제</button>` : ''}</div>
   </div></div>`;
 };
 function readLoreForm() {
   const d = S.params.draft;
   d.name = $('#l-name').value; d.global = $('#l-global').checked;
-  d.entries = $$('.lore-entry').map(c => ({ id: c.dataset.eid, keys: $('.e-keys', c).value, content: $('.e-content', c).value, enabled: $('.e-on', c).checked, constant: $('.e-const', c).checked, order: d.entries.find(e => e.id === c.dataset.eid)?.order ?? 100 }));
+  d.entries = $$('.lore-entry').map(c => ({ id: c.dataset.eid, title: $('.e-title', c).value.trim(), keys: $('.e-keys', c).value, content: $('.e-content', c).value, enabled: $('.e-on', c).checked, constant: $('.e-const', c).checked, order: d.entries.find(e => e.id === c.dataset.eid)?.order ?? 100 }));
   return d;
+}
+
+// ================= 로어북 CSV =================
+// 따옴표·줄바꿈·쉼표가 든 칸, BOM, 엑셀식 CP949(EUC-KR) 저장 파일까지 처리
+async function readTextAuto(file) {
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, ''); }
+  catch { return new TextDecoder('euc-kr').decode(buf); }
+}
+function parseCSV(text) {
+  const first = text.split(/\r?\n/, 1)[0] || '';
+  const cnt = ch => (first.match(new RegExp('\\' + ch, 'g')) || []).length;
+  const delim = [',', '\t', ';'].sort((a, b) => cnt(b) - cnt(a))[0];
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; continue; }
+    if (c === '"' && cell === '') q = true;
+    else if (c === delim) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => String(x).trim() !== ''));
+}
+const CSV_COLS = {
+  keys: ['키워드', '키', '트리거', '활성화키워드', '활성화 키워드', 'keyword', 'keywords', 'keys', 'key', 'trigger', 'triggers'],
+  content: ['내용', '설명', '본문', '설정', '로어', 'content', 'description', 'text', 'entry', 'value'],
+  title: ['제목', '이름', '항목', '항목명', '명칭', 'title', 'name', 'comment', 'memo'],
+  constant: ['항상', '항상포함', '항상 포함', '상시', '고정', 'constant', 'always'],
+  enabled: ['사용', '활성', '활성화', 'enabled', 'enable', 'active', 'on'],
+  order: ['순서', '우선순위', '중요도', 'order', 'priority', 'insertion_order'],
+};
+const truthy = v => /^(1|y|yes|true|o|on|사용|예|네|활성|항상|✓|v)$/i.test(String(v).trim());
+function csvToEntries(rows) {
+  if (!rows.length) throw new Error('CSV가 비어 있어요');
+  const norm = s => String(s).trim().toLowerCase().replace(/[\s_\-()]/g, '');
+  const head = rows[0].map(norm);
+  const idx = {}; for (const [k, names] of Object.entries(CSV_COLS)) { const i = head.findIndex(h => names.map(norm).includes(h)); if (i >= 0) idx[k] = i; }
+  let body = rows;
+  if (idx.keys != null || idx.content != null) body = rows.slice(1);
+  else { // 머리글이 없으면: 2열 = 키워드,내용 / 3열 이상 = 제목,키워드,내용
+    if (rows[0].length >= 3) Object.assign(idx, { title: 0, keys: 1, content: 2 }); else Object.assign(idx, { keys: 0, content: 1 });
+  }
+  if (idx.content == null) throw new Error('‘내용’ 열을 찾지 못했어요. 첫 줄에 키워드, 내용 같은 열 이름을 넣어 주세요');
+  const get = (r, k) => idx[k] != null ? String(r[idx[k]] ?? '').trim() : '';
+  return body.map(r => ({
+    id: uid(), title: get(r, 'title'),
+    keys: get(r, 'keys').split(/[,，|/;、\n]+/).map(s => s.trim()).filter(Boolean).join(', '),
+    content: get(r, 'content'),
+    constant: idx.constant != null ? truthy(get(r, 'constant')) : false,
+    enabled: idx.enabled != null && get(r, 'enabled') !== '' ? truthy(get(r, 'enabled')) : true,
+    order: idx.order != null && get(r, 'order') !== '' && !isNaN(+get(r, 'order')) ? +get(r, 'order') : 100,
+  })).filter(e => e.content || e.keys);
+}
+const csvCell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function entriesToCSV(entries) {
+  const rows = [['제목', '키워드', '내용', '항상포함', '사용', '순서'], ...entries.map(e => [e.title || '', e.keys, e.content, e.constant ? 'Y' : 'N', e.enabled === false ? 'N' : 'Y', e.order ?? 100])];
+  return '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+}
+async function loadLoreCSV() {
+  const f = await pickFile('.csv,.tsv,.txt,text/csv,text/tab-separated-values'); if (!f) return null;
+  const entries = csvToEntries(parseCSV(await readTextAuto(f)));
+  if (!entries.length) throw new Error('가져올 항목이 없어요');
+  return { name: f.name.replace(/\.(csv|tsv|txt)$/i, ''), entries };
 }
 
 // ================= 유저노트 · 단축어 =================
@@ -1281,6 +1349,20 @@ const A = {
     download(`${ch.name}.mintchat.json`, JSON.stringify({ mintchat: 'character', version: 2, character: ch, lorebooks: books }, null, 2));
   },
   // --- 로어북 ---
+  loreCsvNew: async () => {
+    try { const r = await loadLoreCSV(); if (!r) return; go('lore', { draft: { name: r.name, global: false, entries: r.entries } }); toast(`항목 ${r.entries.length}개를 불러왔어요. 확인하고 저장해 주세요`); }
+    catch (e) { toast('CSV 가져오기 실패: ' + e.message, true); }
+  },
+  loreCsvAppend: async () => {
+    readLoreForm();
+    try { const r = await loadLoreCSV(); if (!r) return; const d = S.params.draft; d.entries = d.entries.filter(e => e.keys.trim() || e.content.trim()).concat(r.entries); renderMain(); toast(`항목 ${r.entries.length}개를 추가했어요. 저장을 눌러야 반영돼요`); }
+    catch (e) { toast('CSV 가져오기 실패: ' + e.message, true); }
+  },
+  loreCsvExport: () => { const d = readLoreForm(); download(`${d.name || '로어북'}.csv`.replace(/[\\/:*?"<>|]/g, '_'), entriesToCSV(d.entries), 'text/csv'); },
+  loreCsvTemplate: () => download('로어북_양식.csv', entriesToCSV([
+    { title: '마탑', keys: '마탑, 마법탑, 탑주', content: '대륙 최고의 마법 연구 기관. 탑주는 일곱 명의 대마법사 중 한 명이 맡는다.', constant: false, enabled: true, order: 100 },
+    { title: '세계관 기본', keys: '', content: '마나가 존재하는 중세 판타지 세계. 마법사는 귀족 대우를 받는다.', constant: true, enabled: true, order: 10 },
+  ]), 'text/csv'),
   newLore: () => go('lore', { draft: { name: '새 로어북', global: false, entries: [{ id: uid(), keys: '', content: '', enabled: true, constant: false, order: 100 }] } }),
   editLore: d => go('lore', { id: d.id, draft: clone(S.lores.find(b => b.id === d.id)) }),
   addEntry: () => { readLoreForm(); S.params.draft.entries.push({ id: uid(), keys: '', content: '', enabled: true, constant: false, order: 100 }); renderMain(); const sc = $('#main .scroll'); sc.scrollTop = sc.scrollHeight; },
