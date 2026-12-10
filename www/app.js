@@ -371,6 +371,7 @@ function renderMain() {
     return;
   }
   (VIEWS[S.view] || (() => navBack()))(m);
+  if (S.view === 'char') growIntroTA(m);
 }
 
 // ================= 채팅 화면 =================
@@ -479,7 +480,7 @@ function introBlockHTML(it, b, bi, ch) {
   const ph = b.type === 'user' ? '{{user}}의 대사나 행동' : b.type === 'narr' ? '상황 묘사, 배경 서술' : `${ch.name || '캐릭터'}의 대사와 행동 (*행동* "대사")`;
   return `<div class="iblk t-${b.type}" data-bid="${b.id}" data-t="${b.type}" data-tag="${esc(b.tag || '')}">
     <div class="iblk-h"><span class="iblk-t">${BLK[b.type]}</span>${b.type !== 'img' ? ['char', 'user', 'narr'].filter(t => t !== b.type).map(t => `<button class="lnk" data-act="iblkType" data-id="${it.id}" data-b="${b.id}" data-t="${t}">${BLK[t]}로</button>`).join('') : ''}
-      <span class="grow"></span><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="-1" aria-label="위로" ${bi ? '' : 'disabled'}>↑</button><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="1" aria-label="아래로">↓</button><button class="ib" data-act="iblkDel" data-id="${it.id}" data-b="${b.id}" aria-label="삭제">✕</button></div>
+      <span class="grow"></span><button class="ib" data-act="iblkInsMenu" data-id="${it.id}" data-b="${b.id}" aria-label="이 아래에 블록 넣기">＋</button><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="-1" aria-label="위로" ${bi ? '' : 'disabled'}>↑</button><button class="ib" data-act="iblkMove" data-id="${it.id}" data-b="${b.id}" data-d="1" aria-label="아래로">↓</button><button class="ib" data-act="iblkDel" data-id="${it.id}" data-b="${b.id}" aria-label="삭제">✕</button></div>
     ${b.type === 'img' ? (g ? `<img class="iblk-img" src="${esc(g.img)}" alt="">` : `<button class="btn ghost sm" data-act="iblkImg" data-id="${it.id}" data-b="${b.id}">이미지 고르기</button>`) : `<textarea class="iblk-ta" rows="${b.type === 'narr' ? 3 : 4}" placeholder="${esc(ph)}">${escT(b.text || '')}</textarea>`}</div>`;
 }
 function blocksToMes(blocks) {
@@ -1045,6 +1046,8 @@ function tokbarHTML(d) {
   return `<button class="tokbar ${over ? 'over' : ''}" id="tokbar" data-act="tokInfo">${lim ? `<span class="tk-meter"><i style="width:${pct}%"></i></span>` : ''}<span>작성 토큰 약 <b>${fmtN(total)}</b></span><span class="muted">· 매 요청 고정 약 ${fmtN(fixed)}${lim ? ` / ${fmtN(lim)}` : ''}</span>${over ? '<span class="tk-over">초과</span>' : ''}<span class="muted tk-i">ⓘ</span></button>`;
 }
 let _tokT;
+function renderKeep() { const y = $('#charScroll')?.scrollTop; renderMain(); const sc = $('#charScroll'); if (sc && y != null) sc.scrollTop = y; }
+function growIntroTA(root = document) { $$('.iblk-ta', root).forEach(t => { t.style.height = 'auto'; t.style.height = Math.max(t.scrollHeight + 2, 72) + 'px'; }); }
 function refreshTokbar() { clearTimeout(_tokT); _tokT = setTimeout(() => { const el = $('#tokbar'); if (!el || !S.params.draft) return; readCharForm(); el.outerHTML = tokbarHTML(S.params.draft); }, 350); }
 VIEWS.char = m => {
   const isNew = !S.params.id; const ch = isNew ? (S.params.draft || (S.params.draft = { name: '' })) : (S.params.draft || (S.params.draft = clone(charById(S.params.id) || {})));
@@ -1824,7 +1827,7 @@ const A = {
   cnAdd: () => { readCharForm(); S.params.draft.notes.push({ id: uid(), title: '', content: '', on: true }); renderMain(); const sc = $('#charScroll'); sc.scrollTop = sc.scrollHeight; },
   cnDel: d => { readCharForm(); S.params.draft.notes = S.params.draft.notes.filter(n => n.id !== d.id); renderMain(); },
   respReset: async () => { const chat = curChat(); delete chat.resp; await saveChat(chat); closeSheet(); toast('캐릭터 기본 스타일로 돌아갔어요'); },
-  addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '', blocks: [{ id: uid(), type: 'char', text: '' }] }); renderMain(); },
+  addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '', blocks: [{ id: uid(), type: 'char', text: '' }] }); renderKeep(); },
   tokInfo: () => {
     readCharForm(); const { rows, total, fixed } = charTokens(S.params.draft); const lim = S.settings.tokenLimit || 0;
     const line = ([n, v, f, mx]) => `<div class="tk-row"><span>${esc(n)}${f ? '' : ' <span class="muted">(그때그때)</span>'}${mx && mx !== v ? `<br><span class="muted">가장 긴 인트로 ${fmtN(mx)}</span>` : ''}</span><b>${fmtN(v)}</b></div>`;
@@ -1850,13 +1853,16 @@ const A = {
     if (introLen(it) >= INTRO_MAX) return toast(`인트로는 ${INTRO_MAX.toLocaleString()}자까지예요`, true);
     const b = { id: uid(), type: d.t, text: '' };
     if (d.t === 'img') { const tag = await pickIntroImage(); if (!tag) return; b.tag = tag; }
-    it.blocks.push(b); renderMain();
+    const at = d.after ? it.blocks.findIndex(x => x.id === d.after) : -1;
+    if (at >= 0) it.blocks.splice(at + 1, 0, b); else it.blocks.push(b);
+    closeSheet(); renderKeep();
     setTimeout(() => $(`.iblk[data-bid="${b.id}"] .iblk-ta`)?.focus(), 30);
   },
-  iblkDel: d => { readCharForm(); const it = S.params.draft.intros.find(x => x.id === d.id); it.blocks = it.blocks.filter(b => b.id !== d.b); renderMain(); },
-  iblkType: d => { readCharForm(); const b = S.params.draft.intros.find(x => x.id === d.id).blocks.find(x => x.id === d.b); b.type = d.t; renderMain(); },
-  iblkMove: d => { readCharForm(); const bs = S.params.draft.intros.find(x => x.id === d.id).blocks, i = bs.findIndex(b => b.id === d.b), j = i + +d.d; if (j < 0 || j >= bs.length) return; [bs[i], bs[j]] = [bs[j], bs[i]]; renderMain(); },
-  iblkImg: async d => { readCharForm(); const tag = await pickIntroImage(); if (!tag) return; S.params.draft.intros.find(x => x.id === d.id).blocks.find(x => x.id === d.b).tag = tag; renderMain(); },
+  iblkInsMenu: d => sheet('이 아래에 넣을 블록', `<div class="iadd" style="padding:4px 16px 16px">${['char', 'user', 'narr', 'img'].map(t => `<button class="chipbtn" data-act="iblkAdd" data-id="${d.id}" data-t="${t}" data-after="${d.b}">${BLK[t]} +</button>`).join('')}</div>`),
+  iblkDel: d => { readCharForm(); const it = S.params.draft.intros.find(x => x.id === d.id); it.blocks = it.blocks.filter(b => b.id !== d.b); renderKeep(); },
+  iblkType: d => { readCharForm(); const b = S.params.draft.intros.find(x => x.id === d.id).blocks.find(x => x.id === d.b); b.type = d.t; renderKeep(); },
+  iblkMove: d => { readCharForm(); const bs = S.params.draft.intros.find(x => x.id === d.id).blocks, i = bs.findIndex(b => b.id === d.b), j = i + +d.d; if (j < 0 || j >= bs.length) return; [bs[i], bs[j]] = [bs[j], bs[i]]; renderKeep(); },
+  iblkImg: async d => { readCharForm(); const tag = await pickIntroImage(); if (!tag) return; S.params.draft.intros.find(x => x.id === d.id).blocks.find(x => x.id === d.b).tag = tag; renderKeep(); },
   delIntro: d => { readCharForm(); S.params.draft.intros = S.params.draft.intros.filter(x => x.id !== d.id); renderMain(); },
   pickAvatar: async () => {
     const f = await pickFile('image/*'); if (!f) return;
@@ -1987,6 +1993,7 @@ document.addEventListener('change', e => { if ($('#tokbar') && e.target.closest?
 document.addEventListener('input', e => {
   if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar();
   if (e.target.classList?.contains('iblk-ta')) {
+    growIntroTA(e.target.closest('.iblk'));
     const card = e.target.closest('.intro'), tas = $$('.iblk-ta', card);
     let total = tas.reduce((n, t) => n + t.value.length, 0);
     if (total > INTRO_MAX) { e.target.value = e.target.value.slice(0, Math.max(0, e.target.value.length - (total - INTRO_MAX))); total = INTRO_MAX; }
