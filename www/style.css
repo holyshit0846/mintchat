@@ -337,3 +337,39 @@ textarea{resize:vertical;min-height:80px}
 .tk-sub{font-size:12px;color:var(--muted);font-weight:600;padding:14px 2px 2px}
 .tk-wrap{padding:0 16px 16px}
 .m.narr .body>div[id^="st-"]{width:100%;text-align:left}
+
+/* 인트로 편집기 (리핀식) */
+.ctab[data-tab="인트로"]{padding-bottom:0}
+.ie{display:flex;flex-direction:column;gap:10px}
+.ie-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ie-chip{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:10px;padding:6px 12px;font-size:14px;cursor:pointer}
+.ie-chip.on{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:600}.ie-chip.add{padding:6px 10px}
+.ie-sec{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:0 14px}
+.ie-sec>summary{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:13px 0;font-weight:700;cursor:pointer}
+.ie-sec>summary::-webkit-details-marker{display:none}.ie-sec>summary .muted{font-weight:400;font-size:13px}
+.ie-sec>summary .muted::after{content:' ▾'}.ie-sec[open]>summary .muted::after{content:' ▴'}
+.ie-sec[open]{padding-bottom:14px}.ie-sec .lnk{background:none;border:0;color:var(--mint-d);font-size:13px;padding:8px 0 0;cursor:pointer}
+.ie-st{display:flex;align-items:center;gap:8px;margin-bottom:6px}.ie-st span{width:110px;flex:none;font-size:13px;font-weight:600}.ie-st input{flex:1;margin:0}
+.ie-view{display:flex;flex-direction:column;gap:2px;padding:6px 2px;min-height:80px}
+.ie-empty{color:var(--muted);font-size:14px;text-align:center;padding:28px 10px;border:1px dashed var(--line);border-radius:14px}
+.ie-b{border-radius:12px;padding:6px 6px;cursor:pointer}.ie-b:hover{background:rgba(127,160,170,.08)}
+.ie-b.editing{outline:2px solid var(--mint);background:rgba(100,200,190,.08)}.ie-b.after{box-shadow:inset 0 -3px 0 var(--mint)}
+.ie-narr,.ie-novel,.ie-script{margin:4px 0;line-height:1.75;font-size:15px;color:var(--ink);white-space:normal}
+.ie-script b{margin-right:6px}.ie-script .sep{color:var(--muted);margin-right:6px}
+.ie-msg{display:flex;gap:8px;align-items:flex-start}.ie-msg.me{justify-content:flex-end}.ie-msg.me .ie-name{text-align:right}
+.ie-name{font-size:13px;font-weight:600;color:var(--ink);margin:2px 2px 4px}
+.ie-bub{background:var(--card);border:1px solid var(--line);border-radius:4px 16px 16px 16px;padding:9px 13px;line-height:1.7;font-size:15px;display:inline-block;max-width:100%}
+.ie-msg.me .ie-bub{background:var(--mint-l);border-color:transparent;border-radius:16px 4px 16px 16px}
+.ie-img{max-width:100%;max-height:260px;border-radius:12px;display:block;margin:4px auto}
+.ie-comp{position:sticky;bottom:0;z-index:5;background:var(--bg);border-top:1px solid var(--line);margin:0 -16px;padding:8px 16px calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px}
+.ie-who{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.ie-who::-webkit-scrollbar{display:none}
+.ie-pick{display:flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:4px 10px 4px 5px;font-size:13px;white-space:nowrap;cursor:pointer;color:var(--ink)}
+.ie-pick.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.ie-who2{display:grid;grid-template-columns:1fr 1fr;gap:6px}.ie-who2 button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px;font-size:14px;cursor:pointer;color:var(--ink)}
+.ie-who2 button.on{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:600}
+.ie-editing{font-size:12px;color:var(--mint-d);display:flex;gap:8px;align-items:center}.ie-editing .lnk{background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px}
+#ie-in{width:100%;margin:0;min-height:44px;max-height:160px;resize:vertical}
+.ie-foot{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}.ie-foot .seg{flex:none}.ie-cnt{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.seg.sm button{padding:4px 9px;font-size:12px}
+.ie-tool{border:0;background:none;color:var(--ink);font-size:12px;padding:6px 3px;cursor:pointer;flex:none}
+.ie-send{width:38px;height:38px;border-radius:12px;border:0;background:var(--mint-d);color:#fff;display:grid;place-items:center;cursor:pointer;font-size:18px}.ie-send svg{width:18px;height:18px}

@@ -197,7 +197,7 @@ async function fillIntroStatus(chat) {
     if (!ch || !msg) { delete chat.needStatusFill; return; }
     toast('상태창 처음 값을 채우는 중…');
     const vals = await genStatusValues(ch, introTextOf(chat, ch));
-    msg.swipes[msg.sel] = bodyOf(msg.swipes[msg.sel]) + statusBlockFrom(ch, vals);
+    msg.swipes[msg.sel] = bodyOf(msg.swipes[msg.sel]) + statusBlockFrom(ch, { ...vals, ...(chat.keepSt || {}) });
     delete chat.needStatusFill; await saveChat(chat);
     if (curChat()?.id === chat.id) renderMsgs(); toast('상태창을 채웠어요');
   } catch (e) { toast('상태창 채우기 실패: ' + e.message, true); delete chat.needStatusFill; await saveChat(chat); }
@@ -491,8 +491,8 @@ function renderChips() {
     html = list.map(s => `<button class="chip cmd" data-act="pickCmd" data-v="${esc(s.cmd)}"><b>${esc(s.cmd)}</b> <span>${esc(sub(s.text, ch)).slice(0, 40)}</span></button>`).join('');
   } else if (S.chips?.loading) html = `<span class="chip ghost">${loading('추천 답변 만드는 중')}</span>`;
   else if (S.chips?.list) html = S.chips.list.map((t, i) => `<button class="chip" data-act="useChip" data-i="${i}">${esc(t)}</button>`).join('') + `<button class="chip ghost" data-act="closeChips" aria-label="닫기">✕</button>`;
-  else if (chat && ch && chat.messages.length <= 1 && !S.gen && !inp.trim()) {
-    const sc = String(ch.startChoices || '').split('\n').map(s => s.trim()).filter(Boolean);
+  else if (chat && ch && chat.messages.length <= (chat.introN ?? 1) && !S.gen && !inp.trim()) {
+    const sc = String(chat.startChoices ?? ch.startChoices ?? '').split('\n').map(s => s.trim()).filter(Boolean);
     if (sc.length) { S.chips = { list: sc, start: true }; html = sc.map((t, i) => `<button class="chip" data-act="useChip" data-i="${i}">${esc(sub(t, ch))}</button>`).join(''); }
   }
   el.innerHTML = html; el.classList.toggle('on', !!html);
@@ -513,6 +513,51 @@ function introsOf(ch) {
 const INTRO_MAX = 10000;
 const BLK = { char: '캐릭터', user: '플레이어', narr: '지문', img: '이미지' };
 // 블록 → 예전 형식의 한 덩어리 첫 메시지 (미리보기·호환용)
+// ---------- 인트로 편집기 (리핀식: 채팅처럼 한 줄씩 보내며 장면을 쌓음) ----------
+const IE_MODES = [['chat', '대화'], ['script', '대본'], ['novel', '소설']];
+const curIntro = ch => { const i = Math.min(S.params.ieIdx || 0, ch.intros.length - 1); S.params.ieIdx = i; return ch.intros[i]; };
+const speakerOf = (ch, b) => b.who && b.who !== 'main' ? (ch.cast || []).find(c => c.id === b.who) || { name: '(지워진 인물)' } : ch;
+function ieBlockHTML(ch, b, mode) {
+  const sel = S.params.ieEdit === b.id ? ' editing' : S.params.ieAfter === b.id ? ' after' : '';
+  const open = `<div class="ie-b${sel}" data-act="ieBlk" data-b="${b.id}">`;
+  const q = t => /["“”「『]/.test(t) ? t : `"${t}"`;
+  const txt = t => fmt(sub(t || '', ch));
+  if (b.type === 'img') { const g = (ch.images || []).find(x => x.tag === b.tag); return open + (g ? `<img class="ie-img" src="${esc(g.img)}" alt="">` : '<p class="muted">(이미지 없음)</p>') + '</div>'; }
+  if (b.type === 'narr') return open + `<p class="ie-narr">${txt(b.text)}</p></div>`;
+  const who = b.type === 'user' ? userObj() : speakerOf(ch, b);
+  if (mode === 'script') return open + `<p class="ie-script"><b>${esc(who.name)}</b><span class="sep">|</span>${txt(b.text)}</p></div>`;
+  if (mode === 'novel') return open + `<p class="ie-novel">${txt(q(b.text))}</p></div>`;
+  return open + `<div class="ie-msg ${b.type === 'user' ? 'me' : ''}">${b.type === 'user' ? '' : avatar(who, 'sm')}<div><div class="ie-name">${esc(who.name)}</div><div class="ie-bub">${txt(b.text)}</div></div></div></div>`;
+}
+function introEditorHTML(ch) {
+  const it = curIntro(ch), mode = ch.introView || 'chat', cfg = ch.statusCfg || {};
+  const who = S.params.ieWho || 'main', cast = ch.cast || [];
+  const fields = [...(cfg.bg || []).map(f => ['bg', f]), ...(cfg.chars || []).map(f => ['ch', f])].filter(([, f]) => f.name);
+  const choices = it.startChoices ?? (S.params.ieIdx ? '' : ch.startChoices || '');
+  const nCh = String(choices).split('\n').filter(x => x.trim()).length;
+  const editing = S.params.ieEdit && it.blocks.find(b => b.id === S.params.ieEdit);
+  return `<div class="ie">
+    <div class="ie-tabs">${ch.intros.map((x, i) => `<button class="ie-chip ${x === it ? 'on' : ''}" data-act="${x === it ? 'ieRename' : 'ieSel'}" data-i="${i}">${esc(x.title || `인트로 ${i + 1}`)}${x === it ? ' ✎' : ''}</button>`).join('')}<button class="ie-chip add" data-act="addIntro" aria-label="인트로 추가">＋</button><span class="grow"></span><button class="ib" data-act="ieGear" aria-label="인트로 설정">⚙</button></div>
+    <details class="ie-sec"${ch.scenario ? '' : ''}><summary>공통 상황 / 시나리오 <span class="muted">${ch.scenario?.trim() ? '작성함' : '비어 있음'}</span></summary>${fieldHTML(ch)(CHAR_FIELDS.find(f => f[0] === 'scenario'))}</details>
+    <div class="ie-view">${it.blocks.filter(b => (b.text || '').trim() || b.type === 'img').map(b => ieBlockHTML(ch, b, mode)).join('') || '<div class="ie-empty">아래 입력창에서 캐릭터 대사, 나레이션, 유저 대사를 한 줄씩 보내 첫 장면을 만들어 보세요.</div>'}</div>
+    <details class="ie-sec" ${S.params.ieOpen === 'st' ? 'open' : ''} data-sec="st"><summary>상태창 <span class="muted">${ch.statusOn ? (cfg.showInIntro ? '인트로에 표시' : '인트로에 표시 안 함') : '사용 안 함'}</span></summary>
+      ${ch.statusOn ? `${fields.length ? `<p class="hint" style="margin:0 0 8px">이 인트로로 시작할 때의 처음 값이에요. 비워 두면 상태창 탭의 처음 값을 쓰고, 그래도 빈 칸은 대화를 열 때 AI가 채워요.</p>
+        ${fields.map(([g, f]) => `<div class="ie-st"><span>${esc(f.icon || '')} ${esc(f.name)}</span><input type="text" class="is-init" data-k="${g}:${esc(f.name)}" value="${esc(it.statusInit?.[`${g}:${f.name}`] || '')}" placeholder="${esc(f.init || (f.type === 'gauge' ? '예: 30%' : ''))}"></div>`).join('')}
+        <button class="btn sub" style="width:100%;margin-top:8px" data-act="ieStatusAi">✨ 이 인트로에 맞춰 AI로 채우기</button>` : '<p class="hint">상태창 탭에서 항목을 먼저 추가해 주세요.</p>'}` : '<p class="hint" style="margin:0">상태창 탭에서 ‘상태창 사용’을 켜면 여기서 이 인트로의 처음 값을 정할 수 있어요.</p>'}
+      <button class="lnk" data-act="charTab" data-v="상태창">상태창 탭으로 이동 ›</button></details>
+    <details class="ie-sec" ${S.params.ieOpen === 'sc' ? 'open' : ''} data-sec="sc"><summary>시작 선택지 <span class="muted">${nCh ? `${nCh}개` : '사용 안 함'}</span></summary>
+      <textarea id="i-choices" rows="3" placeholder="한 줄에 하나씩. 이 인트로로 시작할 때 버튼으로 보여요.">${escT(choices)}</textarea><span class="hint">예: *모른 척 지나간다* / "오랜만이야." / 우산을 씌워준다</span></details>
+    <div class="ie-comp">
+      <div class="ie-who">${[['main', ch.name || '캐릭터', ch], ...cast.filter(c => c.name).map(c => [c.id, c.name, c])].map(([id, n, o]) => `<button class="ie-pick ${who === id ? 'on' : ''}" data-act="ieWho" data-v="${id}">${avatar(o, 'xs')}${esc(n)}</button>`).join('')}</div>
+      <div class="ie-who2"><button class="${who === 'narr' ? 'on' : ''}" data-act="ieWho" data-v="narr">나레이션</button><button class="${who === 'user' ? 'on' : ''}" data-act="ieWho" data-v="user">유저</button></div>
+      ${editing ? `<div class="ie-editing">✏️ 말풍선 수정 중 <button class="lnk" data-act="ieCancel">취소</button></div>` : S.params.ieAfter ? `<div class="ie-editing">↳ 선택한 말풍선 아래에 넣는 중 <button class="lnk" data-act="ieCancel">취소</button></div>` : ''}
+      <textarea id="ie-in" rows="2" placeholder="메시지를 입력해주세요">${escT(editing ? editing.text : '')}</textarea>
+      <div class="ie-foot"><span class="ie-cnt" title="말풍선 ${it.blocks.length}개">${fmtN(introLen(it))}/${fmtN(INTRO_MAX)}</span>
+        <span class="seg sm">${IE_MODES.map(([v, n]) => `<button class="${mode === v ? 'on' : ''}" data-act="ieMode" data-v="${v}">${n}</button>`).join('')}</span><span class="grow"></span>
+        <button class="ie-tool" data-act="ieIns" data-v="{{user}}">{{user}}</button><button class="ie-tool" data-act="ieIns" data-v="*">✳</button><button class="ie-tool" data-act="ieImg" aria-label="이미지">🖼</button>
+        <button class="ie-send" data-act="ieSend" aria-label="${editing ? '수정 완료' : '보내기'}">${editing ? '✓' : I.send}</button></div>
+    </div></div>`;
+}
 const introLen = it => (it.blocks || []).reduce((n, b) => n + String(b.text || '').length, 0);
 function introBlockHTML(it, b, bi, ch) {
   const g = b.type === 'img' && (ch.images || []).find(x => x.tag === b.tag);
@@ -523,25 +568,29 @@ function introBlockHTML(it, b, bi, ch) {
     ${b.type === 'img' ? (g ? `<img class="iblk-img" src="${esc(g.img)}" alt="">` : `<button class="btn ghost sm" data-act="iblkImg" data-id="${it.id}" data-b="${b.id}">이미지 고르기</button>`) : `<textarea class="iblk-ta" rows="${b.type === 'narr' ? 3 : 4}" placeholder="${esc(ph)}">${escT(b.text || '')}</textarea>`}</div>`;
 }
 function blocksToMes(blocks) {
-  return (blocks || []).filter(b => b.type === 'char' || b.type === 'narr').map(b => b.type === 'narr' ? String(b.text || '').split('\n').map(l => l.trim() ? `*${l.trim().replace(/^\*|\*$/g, '')}*` : '').join('\n') : b.text || '').filter(t => t.trim()).join('\n\n');
+  return (blocks || []).filter(b => b.type === 'char' || b.type === 'narr').map(b => b.type === 'char' && b.who && b.who !== 'main' && b.whoName ? String(b.text || '').split('\n').map(l => l.trim() ? `${b.whoName} | ${l}` : '').join('\n') : b.type === 'narr' ? String(b.text || '').split('\n').map(l => l.trim() ? `*${l.trim().replace(/^\*|\*$/g, '')}*` : '').join('\n') : b.text || '').filter(t => t.trim()).join('\n\n');
 }
 function introMessages(ch, intro) {
-  const st = ch.statusOn && statusCfgOf(ch).showInIntro ? initialStatusBlock(ch) : '';
+  const st = ch.statusOn && statusCfgOf(ch).showInIntro ? statusBlockFrom(ch, intro?.statusInit) : '';
   let msgs;
   if (intro?.blocks?.some(b => (b.text || '').trim() || (b.type === 'img' && b.tag))) {
     msgs = intro.blocks.filter(b => (b.text || '').trim() || (b.type === 'img' && b.tag)).map((b, i) => ({
       id: uid(), role: b.type === 'user' ? 'user' : 'assistant', kind: b.type === 'narr' ? 'narr' : undefined,
-      swipes: [b.type === 'img' ? `<img:${b.tag}>` : String(b.text).trim()], sel: 0, t: Date.now() + i }));
+      swipes: [b.type === 'img' ? `<img:${b.tag}>` : b.type === 'char' && b.who && b.who !== 'main' ? String(b.text).trim().split('\n').map(l => l.trim() ? `${speakerOf(ch, b).name} | ${l}` : l).join('\n') : String(b.text).trim()], sel: 0, t: Date.now() + i }));
   } else msgs = intro?.mes?.trim() ? [{ id: uid(), role: 'assistant', swipes: [intro.mes.trim()], sel: 0, t: Date.now() }] : [];
   const lastA = [...msgs].reverse().find(m => m.role === 'assistant'); // 상태창은 인트로의 맨 마지막 말풍선 아래에
   if (st && lastA) lastA.swipes[0] += st;
   return msgs;
 }
 function makeChat(ch, introIdx = 0) {
+  const c = makeChat0(ch, introIdx); c.introN = c.messages.length; return c;
+}
+function makeChat0(ch, introIdx) {
   const intro = introsOf(ch)[introIdx];
   return { id: uid(), charId: ch.id, title: `${fmtDate(Date.now())} ${intro?.title && introsOf(ch).length > 1 ? intro.title : '대화'}`, createdAt: Date.now(), updatedAt: Date.now(),
     situation: intro?.situation || '', memory: { summary: '', events: [], upto: 0 }, messages: introMessages(ch, intro),
-    needStatusFill: !!(ch.statusOn && statusCfgOf(ch).showInIntro && ch.statusAutoFill !== false) || undefined };
+    introN: 0, startChoices: intro?.startChoices ?? undefined, keepSt: intro?.statusInit && Object.keys(intro.statusInit).length ? intro.statusInit : undefined,
+    needStatusFill: !!(ch.statusOn && statusCfgOf(ch).showInIntro && ch.statusAutoFill !== false && [...(statusCfgOf(ch).bg || []).map(f => ['bg', f]), ...(statusCfgOf(ch).chars || []).map(f => ['ch', f])].some(([g, f]) => !intro?.statusInit?.[`${g}:${f.name}`] && !f.init?.trim())) || undefined };
 }
 async function startNewChat(ch, replace) {
   const intros = introsOf(ch);
@@ -1094,7 +1143,7 @@ VIEWS.char = m => {
   if (!isNew && !charById(S.params.id)) { navBack(); return; }
   if (!ch.intros) ch.intros = clone(introsOf(ch)).map(x => ({ ...x, id: x.id || uid() }));
   if (!ch.intros.length) ch.intros.push({ id: uid(), title: '기본 인트로', situation: '', mes: '' });
-  for (const it of ch.intros) if (!Array.isArray(it.blocks)) it.blocks = it.mes?.trim() ? [{ id: uid(), type: 'char', text: it.mes }] : [{ id: uid(), type: 'char', text: '' }];
+  for (const it of ch.intros) if (!Array.isArray(it.blocks)) it.blocks = it.mes?.trim() ? [{ id: uid(), type: 'char', text: it.mes }] : [];
   ch.lore = ch.lore || []; ch.notes = ch.notes || []; ch.shortcuts = ch.shortcuts || []; ch.cast = ch.cast || []; ch.userProfiles = ch.userProfiles || []; ch.images = ch.images || [];
   ch.richCards = ch.richCards || {};
   if (!ch.statusCfg) ch.statusCfg = ch.statusFields ? clone(statusCfgOf(ch)) : { title: '', showInIntro: true, design: 'basic', bg: BG_PRESETS.slice(0, 3).map(([n, i, t]) => ({ id: uid(), name: n, icon: i, type: t, init: '' })), chars: CH_PRESETS.slice(0, 5).map(([n, i, t]) => ({ id: uid(), name: n, icon: i, type: t, init: n === '호감도' ? '15%' : '' })) };
@@ -1112,17 +1161,7 @@ VIEWS.char = m => {
       <div class="row"><button class="btn sm sub" data-act="pickAvatar">이미지 선택</button>${ch.avatar ? '<button class="btn sm ghost" data-act="clearAvatar">이미지 삭제</button>' : ''}</div></div>
     ${CHAR_FIELDS.filter(f => f[0] !== 'scenario').map(f => f[0] === 'world' ? worldPickerHTML(ch) + fieldHTML(ch)(f) : fieldHTML(ch)(f)).join('')}
     <div class="field"><label for="f-tags">장르 · 해시태그</label><input type="text" id="f-tags" value="${esc(ch.tags || '')}" placeholder="예: 로맨스, 현대물, 아이돌"><span class="hint">목록에서 캐릭터를 구분하는 용도예요. 프롬프트에는 들어가지 않아요.</span></div>`)}
-  ${pane('인트로', `
-    ${fieldHTML(ch)(CHAR_FIELDS.find(f => f[0] === 'scenario'))}
-    <div class="sec0">인트로 <span class="muted">— 여러 개면 새 대화를 열 때 골라서 시작해요</span></div>
-    ${ch.intros.map(it => `<div class="card intro" data-iid="${it.id}">
-      <div class="row" style="margin-bottom:8px"><input type="text" class="i-title grow" value="${esc(it.title)}" placeholder="인트로 제목 (예: 비 오는 밤의 재회)">${ch.intros.length > 1 ? `<button class="btn sm danger" data-act="delIntro" data-id="${it.id}">삭제</button>` : ''}</div>
-      <div class="field"><label>이 인트로의 상황 (선택)</label><textarea class="i-sit" rows="2" placeholder="이 시작에만 해당하는 상황 설명">${escT(it.situation)}</textarea></div>
-      <div class="ilabel"><span>첫 장면</span><span class="icount">${introLen(it)} / ${INTRO_MAX.toLocaleString()}</span></div>
-      <div class="iblks">${it.blocks.map((b, bi) => introBlockHTML(it, b, bi, ch)).join('')}</div>
-      <div class="iadd">${['char', 'user', 'narr', 'img'].map(t => `<button class="chipbtn" data-act="iblkAdd" data-id="${it.id}" data-t="${t}">${BLK[t]} +</button>`).join('')}</div></div>`).join('')}
-    <button class="btn sub" style="width:100%;margin-bottom:16px" data-act="addIntro">${I.plus} 인트로 추가</button>
-    <div class="field"><label for="f-startChoices">시작 선택지 (선택)</label><textarea id="f-startChoices" rows="3" placeholder="한 줄에 하나씩. 대화 시작 때 버튼으로 보여요.">${escT(ch.startChoices || '')}</textarea><span class="hint">예: *모른 척 지나간다* / "오랜만이야." / 우산을 씌워준다</span></div>`)}
+  ${pane('인트로', introEditorHTML(ch))}
   ${pane('스타일', `
     <p class="muted">이 캐릭터와 대화할 때의 기본값이에요. 대화 중 메뉴 → 응답 설정에서 그 대화만 따로 바꿀 수도 있어요.</p>
     <div class="field"><label>응답 길이</label>${seg('cLength', ['짧게', '보통', '길게'], r.length)}</div>
@@ -1208,8 +1247,11 @@ function readCharForm() {
   const d = S.params.draft;
   for (const [k] of [...CHAR_FIELDS, ...CHAR_FIELDS2]) d[k] = $('#f-' + k).value;
   d.tags = $('#f-tags').value;
-  d.startChoices = $('#f-startChoices').value; d.statusOn = $('#f-statusOn').checked;
-  d.intros = $$('.intro').map(c => { const blocks = $$('.iblk', c).map(e => ({ id: e.dataset.bid, type: e.dataset.t, text: $('.iblk-ta', e)?.value ?? '', tag: e.dataset.tag || undefined })); return { id: c.dataset.iid, title: $('.i-title', c).value.trim(), situation: $('.i-sit', c).value, blocks, mes: blocksToMes(blocks) }; });
+  d.statusOn = $('#f-statusOn').checked;
+  { const it = curIntro(d); const ci = $('#i-choices'); if (ci) it.startChoices = ci.value;
+    if ($('.is-init')) it.statusInit = Object.fromEntries($$('.is-init').map(x => [x.dataset.k, x.value.trim()]).filter(([, v]) => v));
+    for (const x of d.intros) { for (const b of x.blocks || []) if (b.who && b.who !== 'main') b.whoName = speakerOf(d, b).name; x.mes = blocksToMes(x.blocks); }
+    d.startChoices = d.intros[0]?.startChoices ?? d.startChoices ?? ''; }
   d.firstMes = d.intros[0]?.mes || ''; d.altGreetings = '';
   d.loreIds = $$('.f-lore').filter(x => x.checked).map(x => x.value);
   d.loreAllConst = $('#f-loreAll').checked;
@@ -1396,6 +1438,13 @@ function csvToCast(rows) {
   }).filter(c => c.name);
 }
 function castToCSV(cast) { return '\ufeff' + [['이름', '설명'], ...cast.map(c => [c.name, c.desc || ''])].map(r => r.map(csvCell).join(',')).join('\r\n'); }
+function ieAddBlock(b) {
+  const it = curIntro(S.params.draft), at = S.params.ieAfter ? it.blocks.findIndex(x => x.id === S.params.ieAfter) : -1;
+  if (at >= 0) { it.blocks.splice(at + 1, 0, b); S.params.ieAfter = b.id; } else it.blocks.push(b);
+  const sc = $('#charScroll'), nearEnd = at < 0; renderKeep();
+  if (nearEnd) { const v = $('.ie-view'); v?.lastElementChild?.scrollIntoView({ block: 'center' }); }
+  $('#ie-in')?.focus();
+}
 function pickIntroImage() {
   const d = S.params.draft; d.images = d.images || [];
   return new Promise(res => {
@@ -1873,7 +1922,7 @@ const A = {
   cnAdd: () => { readCharForm(); S.params.draft.notes.push({ id: uid(), title: '', content: '', on: true }); renderMain(); const sc = $('#charScroll'); sc.scrollTop = sc.scrollHeight; },
   cnDel: d => { readCharForm(); S.params.draft.notes = S.params.draft.notes.filter(n => n.id !== d.id); renderMain(); },
   respReset: async () => { const chat = curChat(); delete chat.resp; await saveChat(chat); closeSheet(); toast('캐릭터 기본 스타일로 돌아갔어요'); },
-  addIntro: () => { readCharForm(); S.params.draft.intros.push({ id: uid(), title: `인트로 ${S.params.draft.intros.length + 1}`, situation: '', mes: '', blocks: [{ id: uid(), type: 'char', text: '' }] }); renderKeep(); },
+  addIntro: () => { readCharForm(); const a = S.params.draft.intros; a.push({ id: uid(), title: `인트로 ${a.length + 1}`, situation: '', mes: '', blocks: [] }); S.params.ieIdx = a.length - 1; S.params.ieEdit = S.params.ieAfter = null; renderKeep(); },
   sfAiFill: async () => {
     const d = readCharForm(); const empty = $$('.sf-row').filter(r => !$('.sf-init', r).value.trim());
     const targets = empty.length ? empty : $$('.sf-row');
@@ -1899,6 +1948,58 @@ const A = {
       <p class="hint" style="margin-top:10px">한글 1글자를 약 1토큰, 영문은 4글자를 약 1토큰으로 어림한 값이에요. 실제 토큰은 쓰는 모델마다 달라요. ‘그때그때’ 항목은 키워드가 나오거나 그 인트로로 시작할 때만 들어가요. 여기에 대화 기록과 답변 설정 지시가 더해져서 실제 요청이 돼요.</p></div>`);
   },
   tokLimSave: async () => { S.settings.tokenLimit = Math.max(0, +$('#tk-lim').value || 0); await saveSettings(); closeSheet(); const el = $('#tokbar'); if (el) el.outerHTML = tokbarHTML(S.params.draft); toast('경고 기준을 저장했어요'); },
+  ieSel: d => { readCharForm(); S.params.ieIdx = +d.i; S.params.ieEdit = S.params.ieAfter = null; renderKeep(); },
+  ieRename: d => { readCharForm(); const it = curIntro(S.params.draft);
+    sheet('인트로 이름', `<div class="tk-wrap"><input type="text" id="ie-title" value="${esc(it.title || '')}" placeholder="예: 비 오는 밤의 재회"><button class="btn" style="width:100%;margin-top:10px" data-act="ieRenameOk">확인</button></div>`); setTimeout(() => $('#ie-title')?.focus(), 50); },
+  ieRenameOk: () => { const it = curIntro(S.params.draft); it.title = $('#ie-title').value.trim() || it.title; closeSheet(); renderKeep(); },
+  ieGear: () => { readCharForm(); const d = S.params.draft, it = curIntro(d);
+    sheet('인트로 설정', `<div class="tk-wrap"><div class="field"><label for="ie-title">이름</label><input type="text" id="ie-title" value="${esc(it.title || '')}"></div>
+      <div class="field"><label for="ie-sit">이 인트로의 상황 (선택)</label><textarea id="ie-sit" rows="3" placeholder="이 시작에만 해당하는 상황 설명. AI에게 전달돼요">${escT(it.situation || '')}</textarea></div>
+      <button class="btn" style="width:100%" data-act="ieGearOk">저장</button>
+      ${d.intros.length > 1 ? `<div class="row" style="margin-top:10px"><button class="btn ghost grow" data-act="ieMoveIntro" data-d="-1">← 앞으로</button><button class="btn ghost grow" data-act="ieMoveIntro" data-d="1">뒤로 →</button></div><button class="btn danger" style="width:100%;margin-top:10px" data-act="ieDelIntro">이 인트로 삭제</button>` : ''}
+      <button class="btn ghost" style="width:100%;margin-top:10px" data-act="ieClear">첫 장면 모두 지우기</button></div>`); },
+  ieGearOk: () => { const it = curIntro(S.params.draft); it.title = $('#ie-title').value.trim() || it.title; it.situation = $('#ie-sit').value; closeSheet(); renderKeep(); },
+  ieMoveIntro: d => { const a = S.params.draft.intros, i = S.params.ieIdx, j = i + +d.d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; S.params.ieIdx = j; closeSheet(); renderKeep(); },
+  ieDelIntro: () => { const a = S.params.draft.intros; if (a.length < 2) return; a.splice(S.params.ieIdx, 1); S.params.ieIdx = 0; closeSheet(); renderKeep(); toast('인트로를 지웠어요. 저장을 눌러야 반영돼요'); },
+  ieClear: () => { curIntro(S.params.draft).blocks = []; S.params.ieEdit = S.params.ieAfter = null; closeSheet(); renderKeep(); },
+  ieWho: d => { const v = $('#ie-in')?.value; readCharForm(); S.params.ieWho = d.v; renderKeep(); const t = $('#ie-in'); if (t && v != null) { t.value = v; } },
+  ieMode: d => { const v = $('#ie-in')?.value; readCharForm(); S.params.draft.introView = d.v; renderKeep(); if (v != null) $('#ie-in').value = v; },
+  ieIns: d => { const t = $('#ie-in'); if (!t) return; const a = t.selectionStart, b = t.selectionEnd, v = t.value;
+    if (d.v === '*') { t.value = v.slice(0, a) + '*' + v.slice(a, b) + '*' + v.slice(b); t.focus(); t.setSelectionRange(b === a ? a + 1 : b + 2, b === a ? a + 1 : b + 2); }
+    else { t.value = v.slice(0, a) + d.v + v.slice(b); t.focus(); t.setSelectionRange(a + d.v.length, a + d.v.length); } },
+  ieImg: async () => { readCharForm(); const tag = await pickIntroImage(); if (!tag) return; ieAddBlock({ id: uid(), type: 'img', tag }); },
+  ieSend: () => {
+    const t = $('#ie-in'); const text = (t?.value || '').replace(/\s+$/, ''); readCharForm();
+    const d = S.params.draft, it = curIntro(d), w = S.params.ieWho || 'main';
+    const type = w === 'narr' ? 'narr' : w === 'user' ? 'user' : 'char', who = type === 'char' ? w : undefined;
+    if (S.params.ieEdit) { const b = it.blocks.find(x => x.id === S.params.ieEdit); if (b) { if (!text.trim() && b.type !== 'img') it.blocks = it.blocks.filter(x => x !== b); else if (b.type !== 'img') Object.assign(b, { type, who, text }); } S.params.ieEdit = null; renderKeep(); return; }
+    if (!text.trim()) return;
+    if (introLen(it) + text.length > INTRO_MAX) return toast(`인트로는 ${INTRO_MAX.toLocaleString()}자까지예요`, true);
+    ieAddBlock({ id: uid(), type, who, text });
+  },
+  ieBlk: d => { readCharForm(); const it = curIntro(S.params.draft), i = it.blocks.findIndex(b => b.id === d.b), b = it.blocks[i]; if (!b) return;
+    sheet(b.type === 'img' ? '이미지' : '말풍선', `<div class="list menu">
+      ${b.type !== 'img' ? `<button class="item" data-act="ieEditStart" data-b="${b.id}">✏️ 수정</button>` : ''}
+      <button class="item" data-act="ieAfterStart" data-b="${b.id}">↳ 이 아래에 끼워 넣기</button>
+      ${i > 0 ? `<button class="item" data-act="ieMoveBlk" data-b="${b.id}" data-d="-1">⬆ 위로</button>` : ''}
+      ${i < it.blocks.length - 1 ? `<button class="item" data-act="ieMoveBlk" data-b="${b.id}" data-d="1">⬇ 아래로</button>` : ''}
+      <button class="item" data-act="ieDup" data-b="${b.id}">⧉ 복제</button>
+      <button class="item danger" data-act="ieDelBlk" data-b="${b.id}">🗑 삭제</button></div>`); },
+  ieEditStart: d => { closeSheet(); const b = curIntro(S.params.draft).blocks.find(x => x.id === d.b); S.params.ieEdit = d.b; S.params.ieAfter = null;
+    S.params.ieWho = b.type === 'narr' ? 'narr' : b.type === 'user' ? 'user' : (b.who || 'main'); renderKeep(); const t = $('#ie-in'); t?.focus(); t?.scrollIntoView({ block: 'nearest' }); },
+  ieAfterStart: d => { closeSheet(); S.params.ieAfter = d.b; S.params.ieEdit = null; renderKeep(); $('#ie-in')?.focus(); },
+  ieCancel: () => { readCharForm(); S.params.ieEdit = S.params.ieAfter = null; renderKeep(); },
+  ieMoveBlk: d => { closeSheet(); const bs = curIntro(S.params.draft).blocks, i = bs.findIndex(b => b.id === d.b), j = i + +d.d; if (j < 0 || j >= bs.length) return; [bs[i], bs[j]] = [bs[j], bs[i]]; renderKeep(); },
+  ieDup: d => { closeSheet(); const bs = curIntro(S.params.draft).blocks, i = bs.findIndex(b => b.id === d.b); bs.splice(i + 1, 0, { ...bs[i], id: uid() }); renderKeep(); },
+  ieDelBlk: d => { closeSheet(); const it = curIntro(S.params.draft); it.blocks = it.blocks.filter(b => b.id !== d.b); if (S.params.ieEdit === d.b) S.params.ieEdit = null; renderKeep(); },
+  ieStatusAi: async () => {
+    const d = readCharForm(), it = curIntro(d), btn = $('[data-act=ieStatusAi]'); btn.disabled = true; btn.textContent = '채우는 중…';
+    try { const vals = await genStatusValues(d, blocksToMes(it.blocks) + (it.situation ? `\n(상황: ${it.situation})` : ''));
+      for (const x of $$('.is-init')) if (vals[x.dataset.k] != null) x.value = String(vals[x.dataset.k]);
+      readCharForm(); toast('이 인트로의 상태창 처음 값을 채웠어요. 저장을 눌러야 반영돼요');
+    } catch (e) { toast('채우기 실패: ' + e.message, true); }
+    btn.disabled = false; btn.textContent = '✨ 이 인트로에 맞춰 AI로 채우기';
+  },
   introImgPick: d => { closeSheet(); window.__introImgRes?.(d.tag); window.__introImgRes = null; },
   introImgNew: async () => {
     const f = await pickFile('image/*'); if (!f) return; const dd = S.params.draft;
@@ -2047,7 +2148,9 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (e.target.id === 'inp' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); sendMessage(); }
 });
+document.addEventListener('toggle', e => { const el = e.target; if (el?.classList?.contains('ie-sec') && el.dataset.sec) S.params.ieOpen = el.open ? el.dataset.sec : (S.params.ieOpen === el.dataset.sec ? null : S.params.ieOpen); }, true);
 document.addEventListener('change', e => { if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar(); });
+document.addEventListener('keydown', e => { if (e.target.id === 'ie-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); A.ieSend(); } });
 document.addEventListener('input', e => {
   if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar();
   if (e.target.classList?.contains('iblk-ta')) {
