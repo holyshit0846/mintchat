@@ -614,13 +614,14 @@ function buildPrompt(chat, uptoIdx, task = false) {
   const enabledNotes = [...notes(), ...(ch.notes || [])].filter(n => n.on !== false && n.content?.trim());
   const system = sub([
     `너는 지금부터 "{{char}}"이(가) 되어 {{user}}와 롤플레이 대화를 이어간다.\n`,
+    sec('세계관', ch.world),
     sec('{{char}} 설정', ch.description),
     sec('{{char}} 성격', ch.personality),
     sec('{{char}} 말투', ch.speech),
     sec('상황/시나리오', [ch.scenario, chat.situation].filter(Boolean).join('\n')),
     sec('{{user}} 정보', up ? `이름: ${up.name}\n${up.desc || ''}` : ''),
     sec('등장인물 ({{char}} 외에 필요할 때 등장시켜 직접 연기한다)', (ch.cast || []).map(c => `- ${c.name}: ${c.desc || ''}`).join('\n') + ((ch.cast || []).length ? '\n여러 인물이 말하는 장면에서는 대사 줄 앞에 "이름 | "를 붙여 누가 말하는지 표시한다.' : '')),
-    sec('세계관 정보', lore.map(e => e.content.trim()).join('\n\n')),
+    sec('세계관 세부 설정 (로어북)', lore.map(e => e.content.trim()).join('\n\n')),
     sec('지금까지의 줄거리 요약', mem.summary),
     sec('주요 사건 기록', (mem.events || []).slice(-30).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     sec('예시 대화 (문체 참고용, 그대로 반복하지 말 것)', ch.examples),
@@ -938,6 +939,7 @@ VIEWS.chats = m => {
 const CHAR_FIELDS = [
   ['name', '이름', 'text', '대화창과 프롬프트에 쓰이는 이름이에요.'],
   ['tagline', '한 줄 소개', 'text', '목록에 보이는 짧은 소개 (프롬프트에는 안 들어가요).'],
+  ['world', '세계관', 'area', '이야기의 무대가 되는 세계. 시대, 장소, 사회 구조, 규칙 등. 매번 AI에게 전달돼요. 키워드가 나올 때만 넣을 세부 설정은 로어북 탭에 쓰세요.', 7],
   ['description', '캐릭터 설정', 'area', '외모, 나이, 직업, 배경, {{user}}와의 관계 등. {{char}}, {{user}}를 쓰면 이름으로 바뀌어요.', 8],
   ['personality', '성격', 'area', '', 4],
   ['speech', '말투', 'area', '예: 반말, 짧고 툭툭 던지는 말투, 사투리, 자주 쓰는 말버릇', 3],
@@ -1134,9 +1136,9 @@ async function wizGen() {
 - 추가 요청: ${w.extra || '없음'}
 
 다음 JSON 하나만 출력해:
-{"name":"이름","tagline":"한 줄 소개(25자 이내)","description":"외모·나이·직업·배경·{{user}}와의 관계를 담은 설정 (8~12문장)","personality":"성격 (4~6문장, 겉과 속의 차이 포함)","speech":"말투 설명과 자주 쓰는 표현 예시","scenario":"이야기가 시작되는 상황 (3~4문장)","firstMes":"{{char}}가 먼저 건네는 첫 메시지. *행동 묘사*와 \\"대사\\"를 섞어 3~5문단","startChoices":["{{user}}가 고를 첫 반응 1","2","3"],"statusFields":"이 이야기에 어울리는 상태창 항목 4~6개를 쉼표로"}` }], 3500);
+{"name":"이름","tagline":"한 줄 소개(25자 이내)","world":"이야기의 무대가 되는 세계관 (시대·장소·사회 구조·규칙, 4~6문장)","description":"외모·나이·직업·배경·{{user}}와의 관계를 담은 설정 (8~12문장)","personality":"성격 (4~6문장, 겉과 속의 차이 포함)","speech":"말투 설명과 자주 쓰는 표현 예시","scenario":"이야기가 시작되는 상황 (3~4문장)","firstMes":"{{char}}가 먼저 건네는 첫 메시지. *행동 묘사*와 \\"대사\\"를 섞어 3~5문단","startChoices":["{{user}}가 고를 첫 반응 1","2","3"],"statusFields":"이 이야기에 어울리는 상태창 항목 4~6개를 쉼표로"}` }], 3500);
     const j = parseJSONLoose(out);
-    const draft = { name: j.name || w.name || '새 캐릭터', tagline: j.tagline || '', description: j.description || '', personality: j.personality || '', speech: j.speech || '', scenario: j.scenario || '',
+    const draft = { name: j.name || w.name || '새 캐릭터', tagline: j.tagline || '', world: j.world || '', description: j.description || '', personality: j.personality || '', speech: j.speech || '', scenario: j.scenario || '',
       intros: [{ id: uid(), title: '기본 인트로', situation: '', mes: j.firstMes || '' }], startChoices: (j.startChoices || []).join('\n'), statusOn: !!j.statusFields, statusFields: j.statusFields || '', examples: '', extra: '' };
     S.view = 'char'; S.params = { draft }; render(); toast('초안을 만들었어요. 확인하고 저장해 주세요');
   } catch (e) { S.params.busy = false; renderMain(); toast('생성 실패: ' + e.message, true); }
