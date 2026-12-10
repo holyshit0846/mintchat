@@ -26,6 +26,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 .ib svg{width:22px;height:22px}
 .btn{border:0;border-radius:10px;padding:10px 16px;cursor:pointer;font-weight:600;background:var(--mint-d);color:#fff;display:inline-flex;align-items:center;gap:6px;justify-content:center}
 .btn:hover{filter:brightness(1.06)}
+.btn svg{width:18px;height:18px;flex:none}
 .btn.sub{background:var(--mint-l);color:var(--mint-d)}
 .btn.ghost{background:transparent;color:var(--muted);border:1px solid var(--line)}
 .btn.danger{background:#FCE9E9;color:var(--danger)}
