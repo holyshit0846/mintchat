@@ -949,7 +949,9 @@ function normalizeTurns(msgs) {
 
 // ================= 사용량 · 비용 =================
 const estPrompt = p => estTokens(p.system || '') + (p.messages || []).reduce((a, m) => a + estTokens(m.content || '') + 4, 0);
-function priceOf(model) { const P = S.settings.prices || {}; return P[model] || P[(model || '').replace(/^[^/]+\//, '')] || null; }
+// 공식 요금표에서 확인한 기본 가격 (100만 토큰당 USD) — 설정에서 직접 넣으면 그 값이 우선
+const DEFAULT_PRICES = { 'claude-opus-5-5': { in: 4, out: 20, cache: 0.2 } };
+function priceOf(model) { const P = S.settings.prices || {}, m = (model || '').replace(/^[^/]+\//, ''); return P[model] || P[m] || DEFAULT_PRICES[m] || null; }
 function costOf(u) {
   if (typeof u.cost === 'number') return u.cost;
   const pr = priceOf(u.model); if (!pr || (pr.in == null && pr.out == null)) return null;
@@ -1053,12 +1055,23 @@ async function* streamChat(p, signal, opts = {}) {
     }
   } else if (P.kind === 'anthropic') {
     const think = opts.think && THINK[opts.think];
+    // 생각이 항상 켜진 최신 모델(Opus 5.5 등): thinking.adaptive + output_config.effort, 생각 토큰은 max_tokens 안에 포함
+    const adaptive = /opus-5-5|sonnet-5-5|fable-5|mythos-5/.test(model) || S.adaptiveModels?.[model];
     const ab = { model, max_tokens: maxTokens, temperature: Math.min(1, st.temperature), system: p.system, messages: normalizeTurns(p.messages), stream: true };
-    if (think) { ab.thinking = { type: 'enabled', budget_tokens: think.budget }; ab.max_tokens = maxTokens + think.budget; delete ab.temperature; }
+    const setAdaptive = () => { ab.thinking = { type: 'adaptive' }; ab.output_config = { effort: think?.effort || 'low' }; ab.max_tokens = maxTokens + ({ low: 3000, medium: 8000, high: 16000 }[ab.output_config.effort] || 8000); delete ab.temperature; };
+    if (adaptive) setAdaptive();
+    else if (think) { ab.thinking = { type: 'enabled', budget_tokens: think.budget }; ab.max_tokens = maxTokens + think.budget; delete ab.temperature; }
     const send = () => fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify(ab) });
     let r = await send();
-    if (r.status === 400 && think) { delete ab.thinking; ab.max_tokens = maxTokens; ab.temperature = Math.min(1, st.temperature); r = await send(); }
+    for (let tries = 0; r.status === 400 && tries < 3; tries++) {
+      const t = await r.clone().text(); let fixed = false;
+      if (/thinking\.type|adaptive/i.test(t) && ab.thinking?.type !== 'adaptive') { (S.adaptiveModels ||= {})[model] = true; setAdaptive(); fixed = true; }
+      else if (/output_config|effort/i.test(t) && ab.output_config) { delete ab.output_config; fixed = true; }
+      else if (/temperature/i.test(t) && 'temperature' in ab) { delete ab.temperature; fixed = true; }
+      else if (/thinking/i.test(t) && ab.thinking) { delete ab.thinking; delete ab.output_config; ab.max_tokens = maxTokens; fixed = true; }
+      if (!fixed) break; r = await send();
+    }
     await ensureOk(r);
     for await (const d of sse(r)) {
       let j; try { j = JSON.parse(d); } catch { continue; }
