@@ -872,6 +872,8 @@ function activeLore(ch, hist) {
   }
   return hits.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
 }
+function allEngines() { const o = { ...ENGINES }; for (const x of S.settings.styles || []) if (x.name?.trim()) o[x.name.trim()] = x.rules || ''; return o; }
+const styleOf = name => (S.settings.styles || []).find(x => x.name?.trim() === name);
 function respRules(r) {
   const out = [];
   out.push({ 짧게: '- 답변 길이: 1~2문단으로 짧게.', 보통: '- 답변 길이: 2~4문단.', 길게: '- 답변 길이: 4~7문단, 묘사를 풍부하게.' }[r.length] || '');
@@ -881,7 +883,9 @@ function respRules(r) {
   out.push({ 빠르게: '- 전개: 사건을 적극적으로 빠르게 진행해.', 느리게: '- 전개: 한 장면을 천천히, 감정과 묘사를 깊게.' }[r.pace] || '');
   out.push({ '대사 위주': '- 나레이션은 최소로 하고 대사 위주로 써.', '나레이션 없음': '- 나레이션 없이 대사와 아주 짧은 행동만 써.' }[r.narration] || '');
   out.push({ 높음: '- {{char}}가 먼저 제안하고 사건을 일으키며 장면을 적극적으로 이끈다.', 낮음: '- {{user}}의 행동에 반응하는 쪽으로, 먼저 크게 이끌지 않는다.' }[r.active] || '');
-  if (ENGINES[r.engine]) out.push(`- 문체(${r.engine}): ${ENGINES[r.engine]}`);
+  const EG = allEngines(), sty = styleOf(r.engine);
+  if (EG[r.engine]) out.push(`- 문체(${r.engine}):\n${EG[r.engine]}`);
+  if (sty?.useSample && sty.sample?.trim()) out.push(`- 아래 예시 글의 문장 리듬·어미·묘사 밀도만 참고해 같은 문체로 쓴다. 예시의 내용·인물·고유명사는 절대 가져오지 않는다.\n<문체 예시>\n${sty.sample.trim().slice(0, 3000)}\n</문체 예시>`);
   return out.filter(Boolean).join('\n');
 }
 function latestStatus(hist) {
@@ -1407,7 +1411,7 @@ function csBody() {
       <div class="field"><label>응답 길이</label>${sg('rLength', ['짧게', '보통', '길게'], r.length)}</div>
       <div class="field"><label>기억 주입량</label>${segCS('memInject', [['낮음', '낮음'], ['보통', '보통'], ['높음', '높음']], st.memInject || '보통')}<span class="hint">현재 상황과 관련된 사건을 최대 ${({ 낮음: 10, 보통: 30, 높음: 80 })[st.memInject || '보통']}개 넣어요.</span></div></div>
       <div class="cs-card"><div class="cs-sec">스타일</div>
-      <div class="field"><label>문체 엔진</label><select id="cs-engine">${Object.keys(ENGINES).map(k => `<option ${k === r.engine ? 'selected' : ''}>${k}</option>`).join('')}</select><span class="hint" id="cs-eng-d">${esc(ENGINES[r.engine] || '')}</span></div>
+      <div class="field"><label>문체 엔진</label><select id="cs-engine">${Object.keys(allEngines()).map(k => `<option ${k === r.engine ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select><span class="hint" id="cs-eng-d">${esc(allEngines()[r.engine] || '')}</span></div>
       <div class="field"><label>나레이션</label>${sg('rNarr', ['기본', '대사 위주', '나레이션 없음'], r.narration)}</div>
       <div class="field"><label>시점</label>${sg('rPov', ['1인칭', '2인칭', '3인칭'], r.pov)}</div>
       <div class="field"><label>시제</label>${sg('rTense', ['과거', '현재'], r.tense)}</div>
@@ -1695,7 +1699,7 @@ VIEWS.char = m => {
     <div class="field"><label>전개 속도</label>${seg('cPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
     <div class="field"><label>나레이션</label>${seg('cNarr', ['기본', '대사 위주', '나레이션 없음'], r.narration)}</div>
     <div class="field"><label>능동성</label>${seg('cActive', ['낮음', '보통', '높음'], r.active)}</div>
-    <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(ENGINES).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${k}"><b>${k}</b><span>${esc(v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.')}</span></button>`).join('')}</div></div>
+    <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(allEngines()).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${esc(k)}"><b>${esc(k)}</b><span>${esc((v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.').replace(/\n/g, ' ').slice(0, 80))}</span></button>`).join('')}</div></div>
     ${CHAR_FIELDS2.map(fieldHTML(ch)).join('')}`)}
   ${pane('상태창', `
     <label class="switch" style="margin-bottom:6px"><input type="checkbox" id="f-statusOn" ${ch.statusOn ? 'checked' : ''}> <b>상태창 사용</b></label>
@@ -2056,6 +2060,7 @@ VIEWS.settings = m => {
       <label class="switch" style="margin-bottom:14px"><input type="checkbox" id="s-automem" ${st.autoMemory ? 'checked' : ''}> 오래된 대화 자동 요약 (사건 기록 포함)</label>
       <div class="field"><label for="s-scan">로어북 키워드 검사 범위 (최근 메시지 수)</label><input type="number" id="s-scan" min="1" max="50" value="${st.loreScan}"></div>
       <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="s-adult" ${st.allAdult !== false ? 'checked' : ''}> 모든 등장인물은 성인이라고 AI에게 알려 주기 <span class="muted">(학원물 원작이라도 현재 나이 기준)</span></label>
+      <div class="field"><label>내 문체 <span class="muted">(예시 글로 문체를 만들어 문체 엔진에 추가)</span></label><div class="rules">${(st.styles || []).map(x => `<div class="sty-row"><span class="grow"><b>${esc(x.name)}</b><br><span class="muted">${esc((x.rules || '').replace(/\n/g, ' ').slice(0, 70))}…</span></span><button class="btn sm ghost" data-act="styEdit" data-id="${x.id}">편집</button></div>`).join('')}<button class="btn sub sm" data-act="styEdit">＋ 문체 만들기</button></div></div>
       <div class="field"><label>시스템 기본 규칙 <span class="muted">(모든 캐릭터에 항상 들어가요 · 끄고 싶은 것만 해제)</span></label><div class="rules">${SYSTEM_RULES.map(([k, n, t]) => `<label class="switch rule"><input type="checkbox" class="s-rule" value="${k}" ${(st.rulesOff || []).includes(k) ? '' : 'checked'}> <span><b>${n}</b><br><span class="muted">${esc(t)}</span></span></label>`).join('')}</div></div>
       <div class="field"><label for="s-gp">공통 진행 지침 (모든 캐릭터)</label><textarea id="s-gp" rows="6">${escT(st.globalPrompt)}</textarea></div>
       <div class="row"><button class="btn grow" data-act="saveSettings">설정 저장</button><button class="btn ghost" data-act="resetPrompt">지침 기본값</button></div>
@@ -2536,7 +2541,7 @@ const A = {
       <div class="field"><label>전개 속도</label>${seg('rPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
       <div class="field"><label>나레이션</label>${seg('rNarr', ['기본', '대사 위주', '나레이션 없음'], r.narration)}</div>
       <div class="field"><label>능동성</label>${seg('rActive', ['낮음', '보통', '높음'], r.active)}</div>
-      <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(ENGINES).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${k}"><b>${k}</b><span>${esc(v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.')}</span></button>`).join('')}</div></div>
+      <div class="field"><label>문체 엔진</label><div class="engines">${Object.entries(allEngines()).map(([k, v]) => `<button type="button" class="engine ${k === r.engine ? 'on' : ''}" data-act="pickEngine" data-v="${esc(k)}"><b>${esc(k)}</b><span>${esc((v || '특별한 문체 지시 없이 캐릭터 설정을 따라요.').replace(/\n/g, ' ').slice(0, 80))}</span></button>`).join('')}</div></div>
       <div class="row"><button class="btn ghost grow" data-act="respReset">캐릭터 기본값으로</button><button class="btn grow" data-act="respSave">이 대화에 적용</button></div></div>`, 'wide');
   },
   pickEngine: (d, el) => { $$('.engine').forEach(b => b.classList.toggle('on', b === el)); },
@@ -2831,6 +2836,24 @@ const A = {
     const changed = tok !== S.settings.sync?.token; S.settings.sync = { ...(S.settings.sync || {}), token: tok, keys: $('#s-synckeys').checked, ...(changed ? { gist: '', last: 0 } : {}) };
     S.settings._t = Date.now(); await putRaw('meta', S.settings); await syncNow(true); renderMain(); },
   syncOff: async () => { if (!confirm('이 기기의 동기화를 끌까요? GitHub에 올라간 데이터와 이 기기 데이터는 그대로 남아요.')) return; delete S.settings.sync; await putRaw('meta', S.settings); renderMain(); toast('동기화를 껐어요'); },
+  styEdit: d => { const x = (S.settings.styles || []).find(y => y.id === d.id) || { id: '', name: '', sample: '', rules: '', useSample: false };
+    sheet(x.id ? '문체 편집' : '문체 만들기', `<div class="pad"><div class="field"><label for="sty-n">이름</label><input id="sty-n" value="${esc(x.name)}" placeholder="예: 내 문체, 레오 1인칭"></div>
+      <div class="field"><label for="sty-s">예시 글 <span class="muted">(1000~3000자 권장, 내가 쓴 글이 가장 좋아요)</span></label><textarea id="sty-s" rows="8" maxlength="3000" placeholder="이 문체로 쓰고 싶은 글을 붙여 넣으세요">${escT(x.sample)}</textarea><span class="hint"><span id="sty-sn">${(x.sample || '').length}</span> / 3000</span></div>
+      <button class="btn sub" style="width:100%" data-act="styAnalyze">✨ AI로 문체 분석해서 규칙 만들기</button>
+      <div class="field" style="margin-top:10px"><label for="sty-r">문체 규칙 <span class="muted">(AI에게 실제로 전달되는 내용 · 직접 고쳐도 돼요)</span></label><textarea id="sty-r" rows="8" placeholder="- 문장은 짧게 끊는다\n- 어미는 ~다 체">${escT(x.rules)}</textarea></div>
+      <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="sty-u" ${x.useSample ? 'checked' : ''}> 예시 글도 함께 보내기 <span class="muted">(문체가 더 비슷해지지만 매 요청 토큰이 예시 길이만큼 늘어요)</span></label>
+      <div class="row">${x.id ? `<button class="btn ghost" data-act="styDel" data-id="${x.id}">삭제</button>` : ''}<span class="grow"></span><button class="btn" data-act="stySave" data-id="${x.id}">저장</button></div></div>`, 'wide'); },
+  styAnalyze: async (d, el) => { const t = $('#sty-s').value.trim(); if (t.length < 200) return toast('예시 글을 200자 이상 넣어 주세요', true);
+    el.disabled = true; el.textContent = '분석하는 중…';
+    try { const out = await complete('너는 한국어 문체 분석가다. 설명 없이 규칙 목록만 출력한다.', [{ role: 'user', content: `다음 글의 문체를 분석해서, 다른 AI가 이 문체를 그대로 흉내 내 새 이야기를 쓸 수 있도록 규칙 8~12줄로 정리해줘.\n다룰 것: 문장 길이와 호흡, 어미(~다/~했다/구어체 등), 시점과 시제, 묘사 밀도와 감각 묘사, 대사 처리와 대사 비율, 문단 나누는 리듬, 자주 쓰는 수사·말버릇, 피하는 표현.\n내용·인물·고유명사는 언급하지 말고, 각 줄은 "- "로 시작하는 명령형으로 써.\n\n<글>\n${t}\n</글>` }], 1200);
+      $('#sty-r').value = out.trim().replace(/^```\w*\n?|```$/g, '').trim(); toast('규칙을 만들었어요. 확인하고 저장하세요'); }
+    catch (e) { toast('분석 실패: ' + e.message, true); }
+    finally { el.disabled = false; el.textContent = '✨ AI로 문체 분석해서 규칙 만들기'; } },
+  stySave: async d => { const name = $('#sty-n').value.trim(), rules = $('#sty-r').value.trim(); if (!name) return toast('이름을 넣어 주세요', true); if (!rules) return toast('문체 규칙이 비어 있어요. 분석하거나 직접 써 주세요', true);
+    if (ENGINES[name]) return toast('기본 문체와 같은 이름은 쓸 수 없어요', true);
+    const list = (S.settings.styles ||= []); let x = list.find(y => y.id === d.id); if (!x) { x = { id: uid() }; list.push(x); }
+    Object.assign(x, { name, rules, sample: $('#sty-s').value, useSample: $('#sty-u').checked }); await saveSettings(); closeSheet(); renderMain(); toast(`'${name}' 문체를 저장했어요. 문체 엔진에서 고를 수 있어요`); },
+  styDel: async d => { if (!confirm('이 문체를 삭제할까요?')) return; S.settings.styles = (S.settings.styles || []).filter(y => y.id !== d.id); await saveSettings(); closeSheet(); renderMain(); },
   exportAll: async () => {
     const st = clone(S.settings); delete st.sync; if (!$('#s-withkey').checked) st.keys = {};
     const data = { mintchat: 'backup', version: 2, exportedAt: new Date().toISOString(), characters: S.chars, worlds: S.worlds, lorebooks: S.lores, personas: S.personas, chats: S.chats, settings: st };
@@ -2876,12 +2899,12 @@ document.addEventListener('change', async e => {
   if (t.dataset.csCh) { const ch = csCh(); ch[t.dataset.csCh] = t.checked; await put('characters', ch); renderMsgs(false); return; }
   if (t.dataset.csChat) { const chat = curChat(); chat[t.dataset.csChat] = t.checked; await saveChat(chat); renderChat($('#main')); S.cs.keepY = true; openCS(); if (chat.choiceMode && chat.messages.at(-1)?.role === 'assistant') suggestReplies(); return; }
   if (t.hasAttribute('data-cs-color')) return A.csColor({ v: t.value });
-  if (t.id === 'cs-engine') { const h = $('#cs-eng-d'); if (h) h.textContent = ENGINES[t.value] || ''; }
+  if (t.id === 'cs-engine') { const h = $('#cs-eng-d'); if (h) h.textContent = allEngines()[t.value] || ''; }
 });
 document.addEventListener('change', e => { if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar(); });
 document.addEventListener('keydown', e => { if (e.target.id === 'findQ' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); clearTimeout(S.findT); if (S.find.q !== e.target.value.trim()) findRun(e.target.value); else A.findStep({ d: e.shiftKey ? -1 : 1 }); } if (e.target.id === 'findQ' && e.key === 'Escape') A.findClose(); });
 document.addEventListener('keydown', e => { if (e.target.id === 'ie-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && isFinePointer) { e.preventDefault(); A.ieSend(); } });
-document.addEventListener('input', e => { if (e.target.id === 'findQ') { clearTimeout(S.findT); const v = e.target.value; S.findT = setTimeout(() => findRun(v), 200); } if (e.target.id === 'mqQ') { const q = e.target.value.toLowerCase(); $$('#mqL .mq').forEach(b => b.hidden = !b.dataset.id.toLowerCase().includes(q)); } if (e.target.id === 'cs-note') { const n = $('#cs-note-n'); if (n) n.textContent = e.target.value.length; } if (e.target.id === 'bm-memo') { const n = $('#bm-n'); if (n) n.textContent = e.target.value.length; } });
+document.addEventListener('input', e => { if (e.target.id === 'sty-s') { const n = $('#sty-sn'); if (n) n.textContent = e.target.value.length; } if (e.target.id === 'findQ') { clearTimeout(S.findT); const v = e.target.value; S.findT = setTimeout(() => findRun(v), 200); } if (e.target.id === 'mqQ') { const q = e.target.value.toLowerCase(); $$('#mqL .mq').forEach(b => b.hidden = !b.dataset.id.toLowerCase().includes(q)); } if (e.target.id === 'cs-note') { const n = $('#cs-note-n'); if (n) n.textContent = e.target.value.length; } if (e.target.id === 'bm-memo') { const n = $('#bm-n'); if (n) n.textContent = e.target.value.length; } });
 document.addEventListener('input', e => {
   if ($('#tokbar') && e.target.closest?.('#charScroll')) refreshTokbar();
   if (e.target.classList?.contains('iblk-ta')) {
