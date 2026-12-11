@@ -576,6 +576,7 @@ function renderMsgs(scroll) {
     if (meta) bodyHTML = bodyHTML.replace(`<div id="st-${msg.id}">`, `${meta}<div id="st-${msg.id}">`);
     if (msg.bookmark) bodyHTML = `<div class="bm-tag" data-act="bmSheet" data-id="${msg.id}">🔖 ${esc(msg.bookmark.memo || '북마크')}</div>` + bodyHTML;
     const picked = cap && cap.ids.has(msg.id);
+    if (isA && !typing && S.settings.showUsage !== false && msg.usage?.[msg.sel]) bodyHTML += usageLine(msg.usage[msg.sel]);
     if (tools) tools = `<div class="acts rfa">${tools}</div>`;
     if (rf && isA) return `<div id="m-${msg.id}" class="m rf ${S.selMsg === msg.id ? 'sel' : ''} ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools}</div>${cap ? `<span class="pick">${picked ? '✓' : ''}</span>` : ''}</div>`;
     if (msg.kind === 'narr') return `<div class="m narr ${picked ? 'picked' : ''} ${cap ? 'capmode' : ''}"><div class="body">${bodyHTML}${tools}</div></div>`;
@@ -800,7 +801,8 @@ async function generate(chat, msg, direction) {
   let out = '';
   try {
     const LK = lookOf(ch), delay = Math.max(0, (10 - (LK.typing ?? 10)) * 7);
-    for await (const piece of streamChat(prompt, ctrl.signal, { maxTokens: prompt.maxTokens, think: S.settings.think })) {
+    const usage = {}, estIn = estPrompt(prompt);
+    for await (const piece of streamChat(prompt, ctrl.signal, { maxTokens: prompt.maxTokens, think: S.settings.think, usage })) {
       out += piece; msg.swipes[msg.sel] = out; if (delay) await new Promise(r => setTimeout(r, delay));
       const el = $('#b-' + msg.id);
       if (el) {
@@ -810,6 +812,7 @@ async function generate(chat, msg, direction) {
       }
     }
     if (!out.trim()) throw new Error('빈 응답이 왔어요. (안전 필터에 걸렸거나, 추론형 모델이라 최대 토큰이 부족할 수 있어요)');
+    (msg.usage ||= {})[msg.sel] = await logUsage(usage, estIn, out, 'chat');
   } catch (e) {
     const aborted = e.name === 'AbortError';
     if (!out.trim()) {
@@ -828,8 +831,9 @@ async function generate(chat, msg, direction) {
 }
 // 한 번에 결과만 받는 호출 (추천 답변, 요약, 핸드폰, 마법사)
 async function complete(system, messages, maxTokens = 2500) {
-  let out = '';
-  for await (const t of streamChat({ system, messages }, undefined, { maxTokens: Math.max(maxTokens, S.settings.maxTokens) })) out += t;
+  let out = ''; const usage = {}, estIn = estPrompt({ system, messages });
+  for await (const t of streamChat({ system, messages }, undefined, { maxTokens: Math.max(maxTokens, S.settings.maxTokens), usage })) out += t;
+  logUsage(usage, estIn, out, 'aux');
   if (!out.trim()) throw new Error('빈 응답이 왔어요. 최대 응답 길이를 늘려 보세요.');
   return out;
 }
@@ -926,6 +930,54 @@ function normalizeTurns(msgs) {
   return out;
 }
 
+// ================= 사용량 · 비용 =================
+const estPrompt = p => estTokens(p.system || '') + (p.messages || []).reduce((a, m) => a + estTokens(m.content || '') + 4, 0);
+function priceOf(model) { const P = S.settings.prices || {}; return P[model] || P[(model || '').replace(/^[^/]+\//, '')] || null; }
+function costOf(u) {
+  if (typeof u.cost === 'number') return u.cost;
+  const pr = priceOf(u.model); if (!pr || (pr.in == null && pr.out == null)) return null;
+  const cached = Math.min(u.cached || 0, u.in || 0), cin = pr.cache != null && pr.cache !== '' ? +pr.cache : +pr.in;
+  return (((u.in || 0) - cached) * (+pr.in || 0) + cached * (cin || 0) + (u.out || 0) * (+pr.out || 0)) / 1e6;
+}
+const usd = v => v == null ? '' : v < 0.01 ? '$' + v.toFixed(4) : '$' + v.toFixed(3);
+const krw = v => v == null || !S.settings.krwRate ? '' : '₩' + Math.round(v * S.settings.krwRate).toLocaleString('ko-KR');
+const money = v => v == null ? '' : `${usd(v)}${S.settings.krwRate ? ` (≈${krw(v)})` : ''}`;
+const dayKey = (t = new Date()) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+async function logUsage(u, estIn, out, kind) {
+  const { model, prov } = cfg();
+  const rec = { model, prov, in: u.in ?? null, out: u.out ?? null, cached: u.cached || 0, think: u.think || 0, est: u.in == null, kind, t: Date.now() };
+  if (rec.in == null) rec.in = estIn; if (rec.out == null) rec.out = estTokens(out || '');
+  if (typeof u.cost === 'number') rec.cost = u.cost;
+  try {
+    S.usage ||= (await all('meta')).find(x => x.id === 'usage') || { id: 'usage', days: {} };
+    const d = (S.usage.days[dayKey()] ||= {}), m = (d[model] ||= { in: 0, out: 0, cached: 0, calls: 0, aux: 0, cost: 0, priced: true, est: false });
+    m.in += rec.in; m.out += rec.out; m.cached += rec.cached; m.calls++; if (kind === 'aux') m.aux++; if (rec.est) m.est = true;
+    if (typeof rec.cost === 'number') m.cost += rec.cost; else m.priced = false;
+    const keys = Object.keys(S.usage.days).sort(); while (keys.length > 120) delete S.usage.days[keys.shift()];
+    await putRaw('meta', S.usage);
+  } catch { }
+  return rec;
+}
+async function usageLoad() { S.usage ||= (await all('meta')).find(x => x.id === 'usage') || { id: 'usage', days: {} }; return S.usage; }
+function usageSum(days, model) {
+  const r = { in: 0, out: 0, cached: 0, calls: 0, aux: 0, cost: 0, costKnown: true, est: false, models: {} };
+  for (const d of days) for (const [mo, v] of Object.entries(d || {})) {
+    r.in += v.in; r.out += v.out; r.cached += v.cached; r.calls += v.calls; r.aux += v.aux; if (v.est) r.est = true;
+    const c = v.priced && v.cost ? v.cost : costOf({ model: mo, in: v.in, out: v.out, cached: v.cached });
+    if (c == null) r.costKnown = false; else r.cost += c;
+    const mm = (r.models[mo] ||= { in: 0, out: 0, calls: 0, cost: 0 }); mm.in += v.in; mm.out += v.out; mm.calls += v.calls; mm.cost += c || 0;
+  }
+  return r;
+}
+function chatUsage(chat) {
+  const r = { in: 0, out: 0, cost: 0, n: 0, costKnown: true };
+  for (const m of chat.messages) for (const u of Object.values(m.usage || {})) { r.in += u.in || 0; r.out += u.out || 0; r.n++; const c = costOf(u); if (c == null) r.costKnown = false; else r.cost += c; }
+  return r;
+}
+
+function usageLine(u) { if (!u) return ''; const c = costOf(u);
+  return `<div class="u-line" title="${u.est ? '서버가 사용량을 알려주지 않아 추정한 값이에요' : '서버가 알려준 실제 사용량'}${u.model ? ' · ' + esc(u.model) : ''}">${u.est ? '≈' : ''}입력 ${fmtN(u.in)} · 출력 ${fmtN(u.out)}${u.cached ? ` · 캐시 ${fmtN(u.cached)}` : ''}${c != null ? ` · ${money(c)}` : ''}</div>`; }
+
 // ================= API 연결 (스트리밍) =================
 async function* sse(resp) {
   const reader = resp.body.getReader(), dec = new TextDecoder(); let buf = '';
@@ -963,6 +1015,7 @@ async function* streamChat(p, signal, opts = {}) {
     if (key) headers.Authorization = 'Bearer ' + key;
     if (prov === 'openrouter') { headers['HTTP-Referer'] = location.origin.startsWith('http') ? location.origin : 'https://mintchat.local'; headers['X-Title'] = 'MintChat'; }
     const body = { model, stream: true, temperature: st.temperature, messages: [{ role: 'system', content: p.system }, ...p.messages] };
+    body.stream_options = { include_usage: true };
     if (prov === 'openai') body.max_completion_tokens = maxTokens; else body.max_tokens = maxTokens;
     const think = opts.think && THINK[opts.think]; if (think) body.reasoning_effort = think.effort;
     let r = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(body), signal });
@@ -970,13 +1023,15 @@ async function* streamChat(p, signal, opts = {}) {
       const t = await r.clone().text();
       if (/temperature/i.test(t)) delete body.temperature;
       if (/reasoning/i.test(t)) delete body.reasoning_effort;
-      if (/temperature|reasoning/i.test(t)) r = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(body), signal });
+      if (/stream_options|include_usage/i.test(t)) delete body.stream_options;
+      if (/temperature|reasoning|stream_options|include_usage/i.test(t)) r = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(body), signal });
     }
     await ensureOk(r);
     for await (const d of sse(r)) {
       if (d === '[DONE]') break;
       let j; try { j = JSON.parse(d); } catch { continue; }
       if (j.error) throw new Error(j.error.message || 'API 오류');
+      if (j.usage && opts.usage) Object.assign(opts.usage, { in: j.usage.prompt_tokens || 0, out: j.usage.completion_tokens || 0, cached: j.usage.prompt_tokens_details?.cached_tokens || 0, think: j.usage.completion_tokens_details?.reasoning_tokens || 0, ...(typeof j.usage.cost === 'number' ? { cost: j.usage.cost } : {}) });
       const t = j.choices?.[0]?.delta?.content; if (t) yield t;
     }
   } else if (P.kind === 'anthropic') {
@@ -991,6 +1046,8 @@ async function* streamChat(p, signal, opts = {}) {
     for await (const d of sse(r)) {
       let j; try { j = JSON.parse(d); } catch { continue; }
       if (j.type === 'error') throw new Error(j.error?.message || 'API 오류');
+      if (opts.usage && j.type === 'message_start' && j.message?.usage) { const u = j.message.usage; Object.assign(opts.usage, { in: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), cached: u.cache_read_input_tokens || 0, out: u.output_tokens || 0 }); }
+      if (opts.usage && j.type === 'message_delta' && j.usage) opts.usage.out = j.usage.output_tokens || opts.usage.out;
       if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') yield j.delta.text;
     }
   } else if (P.kind === 'gemini') {
@@ -1009,6 +1066,7 @@ async function* streamChat(p, signal, opts = {}) {
       let j; try { j = JSON.parse(d); } catch { continue; }
       if (j.error) throw new Error(j.error.message);
       if (j.promptFeedback?.blockReason) throw new Error('Gemini가 요청을 차단했어요: ' + j.promptFeedback.blockReason);
+      if (opts.usage && j.usageMetadata) { const u = j.usageMetadata; Object.assign(opts.usage, { in: u.promptTokenCount || 0, out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), think: u.thoughtsTokenCount || 0, cached: u.cachedContentTokenCount || 0 }); }
       const c = j.candidates?.[0]; if (c?.finishReason) finish = c.finishReason;
       for (const part of c?.content?.parts || []) if (part.text && !part.thought) yield part.text;
     }
@@ -1343,7 +1401,8 @@ function csBody() {
       <div class="field"><label>행동 지문</label>${sg('rAction', ['있음', '없음'], r.action)}</div>
       <div class="field"><label>전개 속도</label>${sg('rPace', ['빠르게', '자연스럽게', '느리게'], r.pace)}</div>
       <div class="field"><label>능동성</label>${sg('rActive', ['낮음', '보통', '높음'], r.active)}</div>
-      <div class="row"><button class="btn ghost grow" data-act="respReset">캐릭터 기본값</button><button class="btn grow" data-act="csRespSave">이 대화에 적용</button></div></div>`; }
+      <div class="row"><button class="btn ghost grow" data-act="respReset">캐릭터 기본값</button><button class="btn grow" data-act="csRespSave">이 대화에 적용</button></div></div>
+      ${usageCardHTML(chat)}`; }
   if (cs.tab === 'prof') { const ps = (ch.userProfiles || []).filter(x => x.name?.trim()), cur = chat.userProfile?.name;
     return `<div class="cs-card cs-me">${avatar(userObj(), 'lg')}<div class="grow"><b>${esc(userName())}</b><div class="muted cs-desc">${esc(chat.userProfile?.desc || persona()?.desc || '설명이 없어요')}</div></div></div>
       <div class="cs-card"><div class="cs-sec">이 대화에서 쓸 프로필</div>${ps.length ? '<div class="muted" style="font-size:12px;margin:2px 0 6px">제작자 제공 프로필</div>' : ''}
@@ -1357,6 +1416,24 @@ function csBody() {
     <div class="cs-card"><div class="cs-sec">내 메모</div><p class="hint" style="margin-top:0">나만 보는 메모예요. AI에게는 보내지 않아요.</p><textarea id="cs-memo" rows="4" maxlength="5000" placeholder="예: 다음엔 바닷가 데이트 장면 해 보기">${escT(chat.privMemo || '')}</textarea><div class="row" style="margin-top:6px"><span class="grow"></span><button class="btn sm" data-act="csMemoSave">✓ 저장</button></div></div>
     <div class="cs-card"><div class="cs-sec">공용 노트 (모든 대화)</div>${notes().map(n => `<label class="switch note-row"><input type="checkbox" data-act="toggleNote" data-id="${n.id}" ${n.on ? 'checked' : ''}> <span><b>${esc(n.title)}</b><br><span class="muted">${esc(n.content)}</span></span></label>`).join('') || '<p class="hint">공용 노트가 없어요.</p>'}
     <button class="btn ghost" style="width:100%;margin-top:6px" data-act="gotoNotes">공용 노트 · 단축어 편집</button></div>`;
+}
+function usageCardHTML(chat) {
+  const { model } = cfg(), pr = priceOf(model) || {}, st = S.settings, U = S.usage || { days: {} };
+  const p = buildPrompt(chat, chat.messages.length), nextIn = estPrompt(p), nextOut = p.maxTokens || st.maxTokens;
+  const today = usageSum([U.days[dayKey()]]), mon = usageSum(Object.entries(U.days).filter(([k]) => k.startsWith(dayKey().slice(0, 7))).map(([, v]) => v)), cu = chatUsage(chat);
+  const c1 = costOf({ model, in: nextIn, out: 0 }), c2 = costOf({ model, in: nextIn, out: nextOut });
+  const tot = (r, extra = '') => `${r.est ? '≈' : ''}입력 ${fmtN(r.in)} · 출력 ${fmtN(r.out)}${extra}${r.costKnown && (r.in || r.out) ? `<br><b>${money(r.cost)}</b>` : r.in || r.out ? '<br><span class="muted">가격을 넣으면 금액이 나와요</span>' : ''}`;
+  return `<div class="cs-card" id="usageCard"><div class="cs-sec">사용량 · 비용</div>
+    <div class="uc-row"><span>다음 요청 (추정)</span><div>입력 약 ${fmtN(nextIn)} 토큰${c1 != null ? `<br><b>${money(c1)}</b> + 출력(최대 ${fmtN(nextOut)} 토큰이면 최대 ${money(c2)})` : ''}</div></div>
+    <div class="uc-row"><span>이 대화 누적</span><div>${cu.n ? tot(cu, ` · 답변 ${cu.n}번`) : '아직 기록 없음'}</div></div>
+    <div class="uc-row"><span>오늘 전체</span><div>${today.calls ? tot(today, ` · 요청 ${today.calls}번${today.aux ? `(보조 ${today.aux})` : ''}`) : '아직 기록 없음'}</div></div>
+    <div class="uc-row"><span>이번 달</span><div>${mon.calls ? tot(mon, ` · 요청 ${mon.calls}번`) : '아직 기록 없음'}</div></div>
+    <div class="cs-sec" style="margin-top:8px;font-size:14px">${esc(model || '모델 없음')} 가격 <small class="muted" style="font-weight:400">100만 토큰당 달러</small></div>
+    <div class="uc-price"><label>입력<input type="number" step="any" min="0" id="pr-in" value="${pr.in ?? ''}" placeholder="예: 3"></label><label>출력<input type="number" step="any" min="0" id="pr-out" value="${pr.out ?? ''}" placeholder="예: 15"></label><label>캐시 읽기<input type="number" step="any" min="0" id="pr-cache" value="${pr.cache ?? ''}" placeholder="없으면 비움"></label></div>
+    <div class="uc-price"><label>환율 (1달러 = 원)<input type="number" step="1" min="0" id="pr-krw" value="${st.krwRate ?? ''}" placeholder="예: 1350"></label></div>
+    <p class="hint" style="margin:0">가격은 쓰는 서비스의 요금표에서 확인해 넣어 주세요. OpenRouter는 서버가 실제 금액을 알려줘서 가격을 안 넣어도 돼요. 토큰 수는 서버가 알려준 실제 값이고, ≈ 표시는 서버가 알려주지 않아 추정한 값이에요. 요약·상태·핸드폰 같은 보조 요청도 '오늘 전체'에 들어가요.</p>
+    <label class="cs-row sw-row"><span>답변 아래 사용량 표시</span><input type="checkbox" id="pr-show" ${st.showUsage !== false ? 'checked' : ''}></label>
+    <button class="btn" data-act="priceSave">✓ 가격 저장</button></div>`;
 }
 function openCS() {
   const html = `<div class="cs"><div class="cs-scroll" id="csScroll">${csBody()}</div>
@@ -1561,11 +1638,11 @@ function charTokens(d) {
   const fixed = sum(rows.filter(r => r[2]).map(r => r[1])) + (rows[1][3] || 0);
   return { rows, total, fixed };
 }
-const fmtN = n => n.toLocaleString('ko-KR');
+const fmtN = n => Math.round(n || 0).toLocaleString('ko-KR');
 function tokbarHTML(d) {
   const { total, fixed } = charTokens(d), lim = S.settings.tokenLimit || 0, over = lim && fixed > lim;
   const pct = lim ? Math.min(100, Math.round(fixed / lim * 100)) : 0;
-  return `<button class="tokbar ${over ? 'over' : ''}" id="tokbar" data-act="tokInfo">${lim ? `<span class="tk-meter"><i style="width:${pct}%"></i></span>` : ''}<span>작성 토큰 약 <b>${fmtN(total)}</b></span><span class="muted">· 매 요청 고정 약 ${fmtN(fixed)}${lim ? ` / ${fmtN(lim)}` : ''}</span>${over ? '<span class="tk-over">초과</span>' : ''}<span class="muted tk-i">ⓘ</span></button>`;
+  return `<button class="tokbar ${over ? 'over' : ''}" id="tokbar" data-act="tokInfo">${lim ? `<span class="tk-meter"><i style="width:${pct}%"></i></span>` : ''}<span>작성 토큰 약 <b>${fmtN(total)}</b></span><span class="muted">· 매 요청 고정 약 ${fmtN(fixed)}${lim ? ` / ${fmtN(lim)}` : ''}</span>${(() => { const c = costOf({ model: cfg().model, in: fixed, out: 0 }); return c != null ? `<span class="muted">· 요청당 고정 ${money(c)}</span>` : ''; })()}${over ? '<span class="tk-over">초과</span>' : ''}<span class="muted tk-i">ⓘ</span></button>`;
 }
 let _tokT;
 function renderKeep() { const y = $('#charScroll')?.scrollTop; renderMain(); const sc = $('#charScroll'); if (sc && y != null) sc.scrollTop = y; }
@@ -1968,6 +2045,12 @@ VIEWS.settings = m => {
       <div class="field"><label for="s-gp">공통 진행 지침 (모든 캐릭터)</label><textarea id="s-gp" rows="6">${escT(st.globalPrompt)}</textarea></div>
       <div class="row"><button class="btn grow" data-act="saveSettings">설정 저장</button><button class="btn ghost" data-act="resetPrompt">지침 기본값</button></div>
     </div>
+    <div class="card"><b>사용량 · 비용 (이 기기)</b>${(() => { const U = S.usage || { days: {} }, ks = Object.keys(U.days).sort().reverse().slice(0, 7);
+      if (!ks.length) return '<p class="muted">아직 기록이 없어요. 대화하면 요청마다 실제 토큰 수가 쌓여요.</p>';
+      const mon = usageSum(Object.entries(U.days).filter(([k]) => k.startsWith(dayKey().slice(0, 7))).map(([, v]) => v));
+      return `<div class="uc-tbl">${ks.map(k => { const r = usageSum([U.days[k]]); return `<div><span>${k.slice(5).replace('-', '/')}</span><span>${fmtN(r.in)} / ${fmtN(r.out)}</span><span>${r.costKnown ? money(r.cost) : '가격 미입력'}</span></div>`; }).join('')}</div>
+        <p class="hint" style="margin:6px 0 0">날짜 · 입력/출력 토큰 · 금액. 이번 달 합계 ${fmtN(mon.in)} / ${fmtN(mon.out)} 토큰${mon.costKnown ? ` · <b>${money(mon.cost)}</b>` : ''}. 모델별 가격은 채팅방 ⚙ → 출력 탭에서 넣어요.</p>
+        ${Object.keys(mon.models).length > 1 ? `<div class="uc-tbl">${Object.entries(mon.models).map(([mo, v]) => `<div><span>${esc(mo)}</span><span>${v.calls}번</span><span>${v.cost ? money(v.cost) : ''}</span></div>`).join('')}</div>` : ''}`; })()}</div>
     <div class="card">
       <b>기기 간 동기화 (GitHub)</b><p class="muted">웹과 폰 앱에 같은 GitHub 토큰을 넣으면, 캐릭터·대화·세계관·설정이 내 GitHub 계정의 비공개 Gist를 통해 자동으로 맞춰져요. 앱을 열 때, 앱을 닫거나 내릴 때, 수정 후 20초 뒤에 동기화해요.</p>
       <div class="field"><label for="s-ghtok">GitHub 토큰</label><input type="password" id="s-ghtok" autocomplete="off" placeholder="ghp_… 또는 github_pat_…" value="${esc(st.sync?.token || '')}"><span class="hint">GitHub → Settings → Developer settings → Personal access tokens에서 만들어요. Tokens (classic)이면 <b>gist</b> 권한 하나만 체크하면 돼요. 토큰은 이 기기에만 저장되고 동기화·백업 파일에는 들어가지 않아요.</span></div>
@@ -2304,7 +2387,7 @@ const A = {
   },
   choiceToggle: async () => { const chat = curChat(); chat.choiceMode = !chat.choiceMode; await saveChat(chat); closeSheet(); renderChat($('#main')); toast(chat.choiceMode ? '선택지 모드를 켰어요' : '선택지 모드를 껐어요'); if (chat.choiceMode && chat.messages.at(-1)?.role === 'assistant') suggestReplies(); else { S.chips = null; renderChips(); } },
   suggestOnce: () => { closeSheet(); suggestReplies(); },
-  chatSettings: () => { S.cs = { tab: 'chat', sub: null }; openCS(); },
+  chatSettings: async () => { S.cs = { tab: 'chat', sub: null }; await usageLoad(); openCS(); },
   csTab: d => { S.cs.tab = d.v; S.cs.sub = null; openCS(); },
   csSub: d => { S.cs.sub = d.v || null; openCS(); },
   csSet: async d => {
@@ -2326,6 +2409,10 @@ const A = {
   csBgImg: async () => { const f = await pickFile('image/*'); if (!f) return; await csSaveLook({ bgImg: await fileToImage(f, 1400, false, 0.8) }); },
   csBgClear: async () => { await csSaveLook({ bgImg: '' }); },
   dupChat: async () => { const chat = curChat(); const c = { ...clone(chat), id: uid(), title: `${chat.title} (복제)`, createdAt: Date.now() }; S.chats.push(c); await saveChat(c); closeSheet(); S.params = { chatId: c.id }; render(); toast('시간선을 복제했어요'); },
+  priceSave: async () => { const { model } = cfg(); if (!model) return toast('먼저 모델을 정해 주세요', true);
+    const v = id => { const x = $(id).value.trim(); return x === '' ? null : +x; };
+    S.settings.prices = { ...(S.settings.prices || {}), [model]: { in: v('#pr-in'), out: v('#pr-out'), cache: v('#pr-cache') } };
+    S.settings.krwRate = v('#pr-krw'); S.settings.showUsage = $('#pr-show').checked; await saveSettings(); renderMsgs(false); S.cs.keepY = true; openCS(); toast('가격을 저장했어요'); },
   csRespSave: async () => { const chat = curChat(); chat.resp = { ...(chat.resp || {}), length: segVal('rLength'), pov: segVal('rPov'), tense: segVal('rTense'), action: segVal('rAction'), pace: segVal('rPace'), narration: segVal('rNarr'), active: segVal('rActive'), engine: $('#cs-engine').value }; await saveChat(chat); toast('이 대화에 적용했어요'); },
   csPersona: async d => { const chat = curChat(); chat.userProfile = null; await saveChat(chat); S.settings.activePersona = d.id; await saveSettings(); S.ctxUser = null; renderChat($('#main')); S.cs.keepY = true; openCS(); },
   csNoteSave: async () => { const chat = curChat(); chat.userNote = $('#cs-note').value; await saveChat(chat); toast('유저 노트를 저장했어요'); },
@@ -2546,6 +2633,7 @@ const A = {
     const ext = rows.filter(r => r[4] && r[1]);
     sheet('작성 토큰 (추정)', `<div class="tk-wrap"><div class="tk-table">${rows.filter(r => !r[4] && r[1]).map(line).join('') || '<p class="muted">아직 쓴 내용이 없어요.</p>'}
       <div class="tk-row tot"><span>작성 토큰 합계 <span class="muted">(이 캐릭터에 직접 쓴 내용)</span></span><b>${fmtN(total)}</b></div>
+      ${(() => { const m = cfg().model, cf = costOf({ model: m, in: fixed, out: 0 }), co = costOf({ model: m, in: 0, out: S.settings.maxTokens }); return `<div class="tk-row"><span>요청 1번 비용 (${esc(m || '모델 없음')})<br><span class="muted">고정 설정분 입력${co != null ? ` + 출력 최대 ${fmtN(S.settings.maxTokens)} 토큰` : ''}. 대화가 길어지면 대화 기록만큼 입력이 더 늘어요.</span></span><b>${cf != null ? money(cf + (co || 0)) : '가격 미입력'}</b></div>`; })()}
       ${ext.length ? `<div class="tk-sub">불러온 세계관 · 공유 로어북</div>${ext.map(line).join('')}` : ''}
       <div class="tk-row tot"><span>매 요청에 늘 들어가는 양<br><span class="muted">기본 설정·항상 포함 로어·등장인물·노트·상태창·세계관 + 가장 긴 인트로</span></span><b>${fmtN(fixed)}</b></div></div>
       <div class="field" style="margin-top:14px"><label for="tk-lim">경고 기준 (매 요청 고정 분량)</label><input type="number" id="tk-lim" min="0" step="1000" value="${lim || ''}" placeholder="비워 두면 경고 없음 (예: 15000)"></div>
@@ -2897,6 +2985,7 @@ async function loadAll() {
   const meta = await all('meta'); const st = meta.find(x => x.id === 'settings');
   S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), keys: { ...(st?.keys || {}) }, models: { ...(st?.models || {}) } };
   S.tomb = meta.find(x => x.id === 'tomb')?.map || {};
+  S.usage = meta.find(x => x.id === 'usage') || { id: 'usage', days: {} };
   for (const c of S.chats) if (!c.memory) c.memory = { summary: '', events: [], upto: 0 };
 }
 (async () => {
