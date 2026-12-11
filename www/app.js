@@ -85,7 +85,7 @@ const WIZ_TAGS = {
 
 const DEFAULT_SETTINGS = {
   id: 'settings', provider: 'openai', keys: {}, models: {}, baseUrl: '',
-  temperature: 0.9, maxTokens: 1500, contextCount: 40, loreScan: 6, activePersona: null,
+  allAdult: true, temperature: 0.9, maxTokens: 1500, contextCount: 40, loreScan: 6, activePersona: null,
   globalPrompt: DEFAULT_GLOBAL_PROMPT, notes: null, shortcuts: null, look: {}, autoMemory: true,
 };
 const S = { worlds: [], chars: [], lores: [], personas: [], chats: [], settings: { ...DEFAULT_SETTINGS }, view: 'home', params: {}, stack: [], gen: null, selMsg: null, editMsg: null, capture: null, chips: null, busy: {} };
@@ -910,6 +910,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
     sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     sec('예시 대화 (문체 참고용, 그대로 반복하지 말 것)', ch.examples),
     sec('진행 지침', [st.globalPrompt, ch.extra, task ? '' : respRules(r)].filter(s => s && s.trim()).join('\n')),
+    S.settings.allAdult !== false ? sec('등장인물 연령', '이 이야기의 모든 등장인물(캐릭터·조연·{{user}})은 성인(만 19세 이상)이다. 학창 시절은 지나간 과거의 회상일 뿐이며, 현재 장면의 인물을 미성년자처럼 묘사하지 않는다.') : '',
     sec('유저노트 (반드시 지킬 것)', [chat.userNote?.trim(), ...enabledNotes.map(n => `- ${n.content}`)].filter(Boolean).join('\n')),
     !task && cards.length ? sec('리치카드', `문자·알림·SNS·편지·게시판 글이 이야기 속에 실제로 등장하는 순간에만, 답변 중간에 아래 형식의 카드를 넣을 수 있다. 한 답변에 최대 1개, 남발하지 말 것.\n${cards.map(k => ({ messenger: '<card type="messenger" title="대화방 이름">이름: 메시지\n이름: 메시지</card>', notice: '<card type="notice" app="앱 이름" time="시간">알림 내용</card>', sns: '<card type="sns" user="계정 이름" likes="좋아요 수">게시글 본문\nㄴ 닉네임: 댓글</card>', letter: '<card type="letter" from="보내는 사람" to="받는 사람">편지 본문</card>', board: '<card type="board" title="글 제목" user="작성자">본문\nㄴ 닉네임: 댓글</card>' }[k])).join('\n')}`) : '',
     !task && imgTags.length ? sec('상황별 이미지', `장면이 아래 태그와 잘 맞을 때만, 그 위치에 <img:태그> 를 한 줄로 넣어 이미지를 보여줄 수 있다 (한 답변에 최대 1개). 사용 가능한 태그: ${imgTags.join(', ')}`) : '',
@@ -2042,6 +2043,7 @@ VIEWS.settings = m => {
       <div class="field"><label for="s-ctx">기억할 최근 메시지 수</label><input type="number" id="s-ctx" min="2" max="500" value="${st.contextCount}"><span class="hint">이보다 오래된 대화는 자동 요약으로 기억해요.</span></div>
       <label class="switch" style="margin-bottom:14px"><input type="checkbox" id="s-automem" ${st.autoMemory ? 'checked' : ''}> 오래된 대화 자동 요약 (사건 기록 포함)</label>
       <div class="field"><label for="s-scan">로어북 키워드 검사 범위 (최근 메시지 수)</label><input type="number" id="s-scan" min="1" max="50" value="${st.loreScan}"></div>
+      <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="s-adult" ${st.allAdult !== false ? 'checked' : ''}> 모든 등장인물은 성인이라고 AI에게 알려 주기 <span class="muted">(학원물 원작이라도 현재 나이 기준)</span></label>
       <div class="field"><label for="s-gp">공통 진행 지침 (모든 캐릭터)</label><textarea id="s-gp" rows="6">${escT(st.globalPrompt)}</textarea></div>
       <div class="row"><button class="btn grow" data-act="saveSettings">설정 저장</button><button class="btn ghost" data-act="resetPrompt">지침 기본값</button></div>
     </div>
@@ -2068,7 +2070,7 @@ VIEWS.settings = m => {
 };
 function readSettingsForm() {
   const st = S.settings, prov = st.provider;
-  st.keys[prov] = $('#s-key').value.trim(); st.models[prov] = $('#s-model').value.trim(); rememberModel(prov, st.models[prov]);
+  st.allAdult = $('#s-adult').checked; st.keys[prov] = $('#s-key').value.trim(); st.models[prov] = $('#s-model').value.trim(); rememberModel(prov, st.models[prov]);
   if ($('#s-base')) st.baseUrl = $('#s-base').value.trim();
   st.temperature = +$('#s-temp').value; st.maxTokens = Math.max(64, +$('#s-max').value || 1500);
   st.contextCount = Math.max(2, +$('#s-ctx').value || 40); st.loreScan = Math.max(1, +$('#s-scan').value || 6);
