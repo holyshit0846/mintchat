@@ -96,7 +96,7 @@ const WIZ_TAGS = {
 
 const DEFAULT_SETTINGS = {
   id: 'settings', provider: 'openai', keys: {}, models: {}, baseUrl: '',
-  allAdult: true, temperature: 0.9, maxTokens: 1500, contextCount: 40, loreScan: 6, activePersona: null,
+  allAdult: true, temperature: 0.9, maxTokens: 1500, contextCount: 20, loreScan: 6, activePersona: null,
   globalPrompt: DEFAULT_GLOBAL_PROMPT, notes: null, shortcuts: null, look: {}, autoMemory: true,
 };
 const S = { worlds: [], chars: [], lores: [], personas: [], chats: [], settings: { ...DEFAULT_SETTINGS }, view: 'home', params: {}, stack: [], gen: null, selMsg: null, editMsg: null, capture: null, chips: null, busy: {} };
@@ -803,7 +803,8 @@ async function generate(chat, msg, direction) {
   const idx = chat.messages.indexOf(msg);
   const prompt = buildPrompt(chat, idx);
   if (msg.cont) prompt.messages.push({ role: 'user', content: sub('(OOC: {{user}}는 이번에 아무 말도 행동도 하지 않는다. {{user}}의 대사·행동을 지어내지 말고, 직전 장면에서 이야기를 자연스럽게 이어서 진행해줘.)', charById(chat.charId)) });
-  if (direction?.trim()) prompt.system += `\n\n[이번 답변의 방향 — 반드시 반영]\n${sub(direction.trim(), charById(chat.charId))}`;
+  if (direction?.trim()) prompt.dyn = (prompt.dyn ? prompt.dyn + '\n\n' : '') + `[이번 답변의 방향 — 반드시 반영]\n${sub(direction.trim(), charById(chat.charId))}`;
+  placeDyn(prompt);
   if (chat.choiceMode) S.chips = null;
   const ctrl = new AbortController();
   S.gen = { msgId: msg.id, ctrl }; S.selMsg = null;
@@ -906,7 +907,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
   const imgTags = (ch.images || []).map(x => x.tag.trim()).filter(Boolean);
   const prevSt = useStatus ? latestStatus(hist) : null;
   const enabledNotes = [...notes(), ...(ch.notes || [])].filter(n => n.on !== false && n.content?.trim());
-  const system = sub([
+  const sysStable = sub([
     `너는 지금부터 "{{char}}"이(가) 되어 {{user}}와 롤플레이 대화를 이어간다.\n`,
     sec('세계관', [worldById(ch.worldId)?.desc, ch.world].filter(x => x && x.trim()).join('\n\n')),
     sec('{{char}} 설정', ch.description),
@@ -915,14 +916,6 @@ function buildPrompt(chat, uptoIdx, task = false) {
     sec('상황/시나리오', [ch.scenario, chat.situation].filter(Boolean).join('\n')),
     sec('{{user}} 정보', up ? `이름: ${up.name}\n${up.desc || ''}` : ''),
     sec('등장인물 ({{char}} 외에 필요할 때 등장시켜 직접 연기한다)', (ch.cast || []).map(c => `- ${c.name}: ${c.desc || ''}`).join('\n') + ((ch.cast || []).length ? '\n여러 인물이 말하는 장면에서는 대사 줄 앞에 "이름 | "를 붙여 누가 말하는지 표시한다.' : '')),
-    sec('세계관 세부 설정 (로어북)', lore.map(e => e.content.trim()).join('\n\n')),
-    sec('지금까지의 줄거리 요약', mem.summary),
-    sec('현재 세계 상황 (이야기 진행으로 바뀐 것)', mem.world),
-    sec('현재 시점', mem.now && [mem.now.date && `날짜: ${mem.now.date}`, mem.now.time && `시각: ${mem.now.time}`, mem.now.place && `장소: ${mem.now.place}`].filter(Boolean).join('\n')),
-    mem.cstate?.on ? sec('인물별 현재 상태 (이 상태와 모순되지 않게 연기한다)', cstateText(mem.cstate)) : '',
-    sec('이야기 속 주요 개체', (mem.entities || []).slice(-({ 낮음: 15, 보통: 40, 높음: 100 }[S.settings.memInject] || 40)).map(e => `- ${e.name}(${e.kind}): ${e.desc}`).join('\n')),
-    sec('아직 풀리지 않은 떡밥 (억지로 말고, 흐름이 맞을 때 자연스럽게 회수하거나 키운다)', (mem.hooks || []).filter(h => !h.done).map(h => `- ${h.text}`).join('\n')),
-    sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     sec('예시 대화 (문체 참고용, 그대로 반복하지 말 것)', ch.examples),
     sec('기본 규칙', SYSTEM_RULES.filter(([k]) => !(st.rulesOff || []).includes(k)).map(([, , t]) => `- ${t}`).join('\n')),
     sec('진행 지침', [st.globalPrompt, ch.extra, task ? '' : respRules(r)].filter(s => s && s.trim()).join('\n')),
@@ -931,11 +924,34 @@ function buildPrompt(chat, uptoIdx, task = false) {
     !task && cards.length ? sec('리치카드', `문자·알림·SNS·편지·게시판 글이 이야기 속에 실제로 등장하는 순간에만, 답변 중간에 아래 형식의 카드를 넣을 수 있다. 한 답변에 최대 1개, 남발하지 말 것.\n${cards.map(k => ({ messenger: '<card type="messenger" title="대화방 이름">이름: 메시지\n이름: 메시지</card>', notice: '<card type="notice" app="앱 이름" time="시간">알림 내용</card>', sns: '<card type="sns" user="계정 이름" likes="좋아요 수">게시글 본문\nㄴ 닉네임: 댓글</card>', letter: '<card type="letter" from="보내는 사람" to="받는 사람">편지 본문</card>', board: '<card type="board" title="글 제목" user="작성자">본문\nㄴ 닉네임: 댓글</card>' }[k])).join('\n')}`) : '',
     !task && imgTags.length ? sec('상황별 이미지', `장면이 아래 태그와 잘 맞을 때만, 그 위치에 <img:태그> 를 한 줄로 넣어 이미지를 보여줄 수 있다 (한 답변에 최대 1개). 사용 가능한 태그: ${imgTags.join(', ')}`) : '',
     useStatus ? sec('상태창 규칙', sRule) : '',
+  ].join('\n'), ch).trim();
+  const dyn = sub([
+    sec('세계관 세부 설정 (로어북)', lore.map(e => e.content.trim()).join('\n\n')),
+    sec('지금까지의 줄거리 요약', mem.summary),
+    sec('현재 세계 상황 (이야기 진행으로 바뀐 것)', mem.world),
+    sec('현재 시점', mem.now && [mem.now.date && `날짜: ${mem.now.date}`, mem.now.time && `시각: ${mem.now.time}`, mem.now.place && `장소: ${mem.now.place}`].filter(Boolean).join('\n')),
+    mem.cstate?.on ? sec('인물별 현재 상태 (이 상태와 모순되지 않게 연기한다)', cstateText(mem.cstate)) : '',
+    sec('이야기 속 주요 개체', (mem.entities || []).slice(-({ 낮음: 15, 보통: 40, 높음: 100 }[S.settings.memInject] || 40)).map(e => `- ${e.name}(${e.kind}): ${e.desc}`).join('\n')),
+    sec('아직 풀리지 않은 떡밥 (억지로 말고, 흐름이 맞을 때 자연스럽게 회수하거나 키운다)', (mem.hooks || []).filter(h => !h.done).map(h => `- ${h.text}`).join('\n')),
+    sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     prevSt ? sec('직전 상태창', statusText(prevSt)) : '',
   ].join('\n'), ch).trim();
-  const recent = hist.slice(-Math.max(2, st.contextCount));
+  const system = dyn ? sysStable + '\n\n' + dyn : sysStable;
+  // 캐시가 잘 맞도록 창을 한 칸씩이 아니라 몇 칸씩 묶어서 민다 (최근 N ~ N+step-1개)
+  const N = Math.max(2, st.contextCount), step = Math.max(4, Math.round(N / 2)), over = hist.length - N;
+  const recent = over > 0 ? hist.slice(Math.floor(over / step) * step) : hist;
   const maxTokens = r.length === '길게' ? Math.max(st.maxTokens, 2500) : st.maxTokens;
-  return { system, messages: recent.map(m => ({ role: m.role, content: sub(m.kind === 'narr' ? blocksToMes([{ type: 'narr', text: bodyOf(m.swipes[m.sel]) }]) : m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch) })), lore, maxTokens };
+  return { system, sysStable, dyn, messages: recent.map(m => ({ role: m.role, content: sub(m.kind === 'narr' ? blocksToMes([{ type: 'narr', text: bodyOf(m.swipes[m.sel]) }]) : m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch) })), lore, maxTokens };
+}
+// 자주 바뀌는 정보(로어북·기억·상태)는 시스템 뒤쪽이 아니라 마지막 유저 메시지 앞에 붙인다 → 앞부분(설정+지난 대화)이 매번 같아져 캐시가 맞는다
+function placeDyn(p) {
+  p.system = p.sysStable ?? p.system;
+  if (!p.dyn) return p;
+  const box = `<현재 참고 정보 — 설정의 일부로 반영하고, 답변에 이 블록을 언급하지 말 것>\n${p.dyn}\n</현재 참고 정보>\n\n`;
+  const last = p.messages.at(-1);
+  if (last?.role === 'user') p.messages[p.messages.length - 1] = { ...last, content: box + last.content };
+  else p.messages.push({ role: 'user', content: box + '(위 정보를 참고해 이어서 진행)' });
+  p.dyn = ''; return p;
 }
 function normalizeTurns(msgs) {
   const out = [];
@@ -950,13 +966,13 @@ function normalizeTurns(msgs) {
 // ================= 사용량 · 비용 =================
 const estPrompt = p => estTokens(p.system || '') + (p.messages || []).reduce((a, m) => a + estTokens(m.content || '') + 4, 0);
 // 공식 요금표에서 확인한 기본 가격 (100만 토큰당 USD) — 설정에서 직접 넣으면 그 값이 우선
-const DEFAULT_PRICES = { 'claude-opus-5-5': { in: 4, out: 20, cache: 0.2 } };
+const DEFAULT_PRICES = { 'claude-opus-5-5': { in: 4, out: 20, cache: 0.2, cw: 5 } };
 function priceOf(model) { const P = S.settings.prices || {}, m = (model || '').replace(/^[^/]+\//, ''); return P[model] || P[m] || DEFAULT_PRICES[m] || null; }
 function costOf(u) {
   if (typeof u.cost === 'number') return u.cost;
   const pr = priceOf(u.model); if (!pr || (pr.in == null && pr.out == null)) return null;
-  const cached = Math.min(u.cached || 0, u.in || 0), cin = pr.cache != null && pr.cache !== '' ? +pr.cache : +pr.in;
-  return (((u.in || 0) - cached) * (+pr.in || 0) + cached * (cin || 0) + (u.out || 0) * (+pr.out || 0)) / 1e6;
+  const cached = Math.min(u.cached || 0, u.in || 0), cw = Math.min(u.cw || 0, (u.in || 0) - cached), cin = pr.cache != null && pr.cache !== '' ? +pr.cache : +pr.in, cwp = pr.cw != null && pr.cw !== '' ? +pr.cw : (+pr.in || 0) * 1.25;
+  return (((u.in || 0) - cached - cw) * (+pr.in || 0) + cached * (cin || 0) + cw * cwp + (u.out || 0) * (+pr.out || 0)) / 1e6;
 }
 const usd = v => v == null ? '' : v < 0.01 ? '$' + v.toFixed(4) : '$' + v.toFixed(3);
 const krw = v => v == null || !S.settings.krwRate ? '' : '₩' + Math.round(v * S.settings.krwRate).toLocaleString('ko-KR');
@@ -964,13 +980,13 @@ const money = v => v == null ? '' : `${usd(v)}${S.settings.krwRate ? ` (≈${krw
 const dayKey = (t = new Date()) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 async function logUsage(u, estIn, out, kind) {
   const { model, prov } = cfg();
-  const rec = { model, prov, in: u.in ?? null, out: u.out ?? null, cached: u.cached || 0, think: u.think || 0, est: u.in == null, kind, t: Date.now() };
+  const rec = { model, prov, in: u.in ?? null, out: u.out ?? null, cached: u.cached || 0, cw: u.cw || 0, think: u.think || 0, est: u.in == null, kind, t: Date.now() };
   if (rec.in == null) rec.in = estIn; if (rec.out == null) rec.out = estTokens(out || '');
   if (typeof u.cost === 'number') rec.cost = u.cost;
   try {
     S.usage ||= (await all('meta')).find(x => x.id === 'usage') || { id: 'usage', days: {} };
-    const d = (S.usage.days[dayKey()] ||= {}), m = (d[model] ||= { in: 0, out: 0, cached: 0, calls: 0, aux: 0, cost: 0, priced: true, est: false });
-    m.in += rec.in; m.out += rec.out; m.cached += rec.cached; m.calls++; if (kind === 'aux') m.aux++; if (rec.est) m.est = true;
+    const d = (S.usage.days[dayKey()] ||= {}), m = (d[model] ||= { in: 0, out: 0, cached: 0, cw: 0, calls: 0, aux: 0, cost: 0, priced: true, est: false });
+    m.in += rec.in; m.out += rec.out; m.cached += rec.cached; m.cw = (m.cw || 0) + rec.cw; m.calls++; if (kind === 'aux') m.aux++; if (rec.est) m.est = true;
     if (typeof rec.cost === 'number') m.cost += rec.cost; else m.priced = false;
     const keys = Object.keys(S.usage.days).sort(); while (keys.length > 120) delete S.usage.days[keys.shift()];
     await putRaw('meta', S.usage);
@@ -982,7 +998,7 @@ function usageSum(days, model) {
   const r = { in: 0, out: 0, cached: 0, calls: 0, aux: 0, cost: 0, costKnown: true, est: false, models: {} };
   for (const d of days) for (const [mo, v] of Object.entries(d || {})) {
     r.in += v.in; r.out += v.out; r.cached += v.cached; r.calls += v.calls; r.aux += v.aux; if (v.est) r.est = true;
-    const c = v.priced && v.cost ? v.cost : costOf({ model: mo, in: v.in, out: v.out, cached: v.cached });
+    const c = v.priced && v.cost ? v.cost : costOf({ model: mo, in: v.in, out: v.out, cached: v.cached, cw: v.cw || 0 });
     if (c == null) r.costKnown = false; else r.cost += c;
     const mm = (r.models[mo] ||= { in: 0, out: 0, calls: 0, cost: 0 }); mm.in += v.in; mm.out += v.out; mm.calls += v.calls; mm.cost += c || 0;
   }
@@ -995,7 +1011,7 @@ function chatUsage(chat) {
 }
 
 function usageLine(u) { if (!u) return ''; const c = costOf(u);
-  return `<div class="u-line" title="${u.est ? '서버가 사용량을 알려주지 않아 추정한 값이에요' : '서버가 알려준 실제 사용량'}${u.model ? ' · ' + esc(u.model) : ''}">${u.est ? '≈' : ''}입력 ${fmtN(u.in)} · 출력 ${fmtN(u.out)}${u.cached ? ` · 캐시 ${fmtN(u.cached)}` : ''}${c != null ? ` · ${money(c)}` : ''}</div>`; }
+  return `<div class="u-line" title="${u.est ? '서버가 사용량을 알려주지 않아 추정한 값이에요' : '서버가 알려준 실제 사용량'}${u.model ? ' · ' + esc(u.model) : ''}">${u.est ? '≈' : ''}입력 ${fmtN(u.in)} · 출력 ${fmtN(u.out)}${u.cached ? ` · 캐시 ${fmtN(u.cached)}` : ''}${u.cw ? ` · 캐시 저장 ${fmtN(u.cw)}` : ''}${c != null ? ` · ${money(c)}` : ''}</div>`; }
 
 // ================= API 연결 (스트리밍) =================
 async function* sse(resp) {
@@ -1057,7 +1073,9 @@ async function* streamChat(p, signal, opts = {}) {
     const think = opts.think && THINK[opts.think];
     // 생각이 항상 켜진 최신 모델(Opus 5.5 등): thinking.adaptive + output_config.effort, 생각 토큰은 max_tokens 안에 포함
     const adaptive = /opus-5-5|sonnet-5-5|fable-5|mythos-5/.test(model) || S.adaptiveModels?.[model];
-    const ab = { model, max_tokens: maxTokens, temperature: Math.min(1, st.temperature), system: p.system, messages: normalizeTurns(p.messages), stream: true };
+    const turns = normalizeTurns(p.messages).map(m => ({ role: m.role, content: [{ type: 'text', text: m.content }] }));
+    if (st.promptCache !== false) { const bi = turns.length >= 3 ? turns.length - 2 : -1; if (bi >= 0) turns[bi].content[0].cache_control = { type: 'ephemeral' }; }
+    const ab = { model, max_tokens: maxTokens, temperature: Math.min(1, st.temperature), system: st.promptCache !== false ? [{ type: 'text', text: p.system, cache_control: { type: 'ephemeral' } }] : p.system, messages: turns, stream: true };
     const setAdaptive = () => { ab.thinking = { type: 'adaptive' }; ab.output_config = { effort: think?.effort || 'low' }; ab.max_tokens = maxTokens + ({ low: 3000, medium: 8000, high: 16000 }[ab.output_config.effort] || 8000); delete ab.temperature; };
     if (adaptive) setAdaptive();
     else if (think) { ab.thinking = { type: 'enabled', budget_tokens: think.budget }; ab.max_tokens = maxTokens + think.budget; delete ab.temperature; }
@@ -1076,7 +1094,7 @@ async function* streamChat(p, signal, opts = {}) {
     for await (const d of sse(r)) {
       let j; try { j = JSON.parse(d); } catch { continue; }
       if (j.type === 'error') throw new Error(j.error?.message || 'API 오류');
-      if (opts.usage && j.type === 'message_start' && j.message?.usage) { const u = j.message.usage; Object.assign(opts.usage, { in: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), cached: u.cache_read_input_tokens || 0, out: u.output_tokens || 0 }); }
+      if (opts.usage && j.type === 'message_start' && j.message?.usage) { const u = j.message.usage; Object.assign(opts.usage, { in: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), cached: u.cache_read_input_tokens || 0, cw: u.cache_creation_input_tokens || 0, out: u.output_tokens || 0 }); }
       if (opts.usage && j.type === 'message_delta' && j.usage) opts.usage.out = j.usage.output_tokens || opts.usage.out;
       if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') yield j.delta.text;
     }
@@ -1463,6 +1481,7 @@ function usageCardHTML(chat) {
     <div class="uc-price"><label>환율 (1달러 = 원)<input type="number" step="1" min="0" id="pr-krw" value="${st.krwRate ?? ''}" placeholder="예: 1350"></label></div>
     <p class="hint" style="margin:0">가격은 쓰는 서비스의 요금표에서 확인해 넣어 주세요. OpenRouter는 서버가 실제 금액을 알려줘서 가격을 안 넣어도 돼요. 토큰 수는 서버가 알려준 실제 값이고, ≈ 표시는 서버가 알려주지 않아 추정한 값이에요. 요약·상태·핸드폰 같은 보조 요청도 '오늘 전체'에 들어가요.</p>
     <label class="cs-row sw-row"><span>답변 아래 사용량 표시</span><input type="checkbox" id="pr-show" ${st.showUsage !== false ? 'checked' : ''}></label>
+    <label class="cs-row sw-row"><span>프롬프트 캐싱 (Claude)<small>설정과 지난 대화를 캐시에 저장해 다음 턴부터 싸게 읽어요. 캐시는 5분 동안 유지되고, 5분 넘게 쉬면 한 번 다시 저장돼요.</small></span><input type="checkbox" id="pr-cache-on" ${st.promptCache !== false ? 'checked' : ''}></label>
     <button class="btn" data-act="priceSave">✓ 가격 저장</button></div>`;
 }
 function openCS() {
@@ -2445,7 +2464,7 @@ const A = {
   priceSave: async () => { const { model } = cfg(); if (!model) return toast('먼저 모델을 정해 주세요', true);
     const v = id => { const x = $(id).value.trim(); return x === '' ? null : +x; };
     S.settings.prices = { ...(S.settings.prices || {}), [model]: { in: v('#pr-in'), out: v('#pr-out'), cache: v('#pr-cache') } };
-    S.settings.krwRate = v('#pr-krw'); S.settings.showUsage = $('#pr-show').checked; await saveSettings(); renderMsgs(false); S.cs.keepY = true; openCS(); toast('가격을 저장했어요'); },
+    S.settings.krwRate = v('#pr-krw'); S.settings.showUsage = $('#pr-show').checked; S.settings.promptCache = $('#pr-cache-on').checked; await saveSettings(); renderMsgs(false); S.cs.keepY = true; openCS(); toast('가격을 저장했어요'); },
   csRespSave: async () => { const chat = curChat(); chat.resp = { ...(chat.resp || {}), length: segVal('rLength'), pov: segVal('rPov'), tense: segVal('rTense'), action: segVal('rAction'), pace: segVal('rPace'), narration: segVal('rNarr'), active: segVal('rActive'), engine: $('#cs-engine').value }; await saveChat(chat); toast('이 대화에 적용했어요'); },
   csPersona: async d => { const chat = curChat(); chat.userProfile = null; await saveChat(chat); S.settings.activePersona = d.id; await saveSettings(); S.ctxUser = null; renderChat($('#main')); S.cs.keepY = true; openCS(); },
   csNoteSave: async () => { const chat = curChat(); chat.userNote = $('#cs-note').value; await saveChat(chat); toast('유저 노트를 저장했어요'); },
@@ -3036,6 +3055,7 @@ async function loadAll() {
   const meta = await all('meta'); const st = meta.find(x => x.id === 'settings');
   S.settings = { ...DEFAULT_SETTINGS, ...(st || {}), keys: { ...(st?.keys || {}) }, models: { ...(st?.models || {}) } };
   S.tomb = meta.find(x => x.id === 'tomb')?.map || {};
+  if (!S.settings.migCtx20) { if (S.settings.contextCount === 40) S.settings.contextCount = 20; S.settings.migCtx20 = true; }
   S.usage = meta.find(x => x.id === 'usage') || { id: 'usage', days: {} };
   for (const c of S.chats) if (!c.memory) c.memory = { summary: '', events: [], upto: 0 };
 }
