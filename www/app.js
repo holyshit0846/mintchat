@@ -35,6 +35,17 @@ const PROVIDERS = {
   custom: { name: 'OpenAI 호환 서버 (직접 입력)', kind: 'openai' },
 };
 const DEFAULT_GLOBAL_PROMPT = '- 항상 {{char}}의 시점과 말투를 유지하고, {{user}}의 대사·행동·생각을 대신 쓰지 마.\n- 행동과 묘사는 *별표* 안에, 대사는 "큰따옴표" 안에 써.\n- 자연스러운 한국어로 써.\n- 이전 답변과 같은 표현을 반복하지 말고 이야기를 조금씩 앞으로 진행해.';
+// 시스템 기본 규칙 (모든 캐릭터 공통, 설정에서 항목별로 끌 수 있음)
+const SYSTEM_RULES = [
+  ['nofab', '설정 날조 금지', '캐릭터 설정·로어북·세계관·지난 대화에 없는 과거사, 가족, 사건, 인간관계를 새로 지어내지 않는다. 모르는 것은 얼버무리거나 캐릭터답게 넘긴다.'],
+  ['honor', '호칭·말투 관계 유지', '인물 사이의 호칭과 존댓말·반말은 호칭 대조표와 로어북을 그대로 따르고, 장면이 바뀌어도 임의로 바꾸지 않는다.'],
+  ['natural', '번역투 피하기', '외국어를 직역한 듯한 표현(그것은 ~인 것이다, 과한 ~군·~짱 붙이기 등)을 피하고 한국 웹소설처럼 자연스럽게 쓴다. 고유명사는 공식 한국어 표기를 따른다.'],
+  ['cont', '장면 연속성', '직전 장면의 장소, 시간, 옷차림, 손에 든 물건, 부상·상태와 모순되게 쓰지 않는다.'],
+  ['cliche', 'AI 상투구 줄이기', '숨을 삼켰다, 입꼬리가 올라갔다, 심장이 쿵 내려앉았다 같은 상투적인 표현은 한 답변에 한 번 넘게 쓰지 않는다.'],
+  ['ending', '끝맺음', '답변 끝에 질문을 연달아 던지지 않고, {{user}}가 반응할 여지가 있는 장면에서 멈춘다.'],
+  ['nometa', '메타 발언 금지', 'AI라는 언급, 정책 이야기, 괄호 속 해설·요약을 본문에 쓰지 않는다. 곤란한 요청은 캐릭터답게 화제를 돌린다.'],
+  ['side', '조연 분량', '조연은 장면을 돕는 정도로만 등장시키고, {{char}}와 {{user}}의 장면을 빼앗지 않는다.'],
+];
 const DEFAULT_NOTES = [
   { id: 'n_rep', title: '반복 금지', content: '직전 답변들의 문장 구조, 첫 문장 패턴, 표현을 되풀이하지 마. 매번 다른 방식으로 시작해.', on: true },
   { id: 'n_user', title: '유저 대신 말하지 않기', content: '{{user}}의 대사, 행동, 감정은 절대 정하지 마. {{user}}가 반응할 여지를 남기고 멈춰.', on: true },
@@ -909,6 +920,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
     sec('아직 풀리지 않은 떡밥 (억지로 말고, 흐름이 맞을 때 자연스럽게 회수하거나 키운다)', (mem.hooks || []).filter(h => !h.done).map(h => `- ${h.text}`).join('\n')),
     sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
     sec('예시 대화 (문체 참고용, 그대로 반복하지 말 것)', ch.examples),
+    sec('기본 규칙', SYSTEM_RULES.filter(([k]) => !(st.rulesOff || []).includes(k)).map(([, , t]) => `- ${t}`).join('\n')),
     sec('진행 지침', [st.globalPrompt, ch.extra, task ? '' : respRules(r)].filter(s => s && s.trim()).join('\n')),
     S.settings.allAdult !== false ? sec('등장인물 연령', '이 이야기의 모든 등장인물(캐릭터·조연·{{user}})은 성인(만 19세 이상)이다. 학창 시절은 지나간 과거의 회상일 뿐이며, 현재 장면의 인물을 미성년자처럼 묘사하지 않는다.') : '',
     sec('유저노트 (반드시 지킬 것)', [chat.userNote?.trim(), ...enabledNotes.map(n => `- ${n.content}`)].filter(Boolean).join('\n')),
@@ -2044,6 +2056,7 @@ VIEWS.settings = m => {
       <label class="switch" style="margin-bottom:14px"><input type="checkbox" id="s-automem" ${st.autoMemory ? 'checked' : ''}> 오래된 대화 자동 요약 (사건 기록 포함)</label>
       <div class="field"><label for="s-scan">로어북 키워드 검사 범위 (최근 메시지 수)</label><input type="number" id="s-scan" min="1" max="50" value="${st.loreScan}"></div>
       <label class="switch" style="margin-bottom:10px"><input type="checkbox" id="s-adult" ${st.allAdult !== false ? 'checked' : ''}> 모든 등장인물은 성인이라고 AI에게 알려 주기 <span class="muted">(학원물 원작이라도 현재 나이 기준)</span></label>
+      <div class="field"><label>시스템 기본 규칙 <span class="muted">(모든 캐릭터에 항상 들어가요 · 끄고 싶은 것만 해제)</span></label><div class="rules">${SYSTEM_RULES.map(([k, n, t]) => `<label class="switch rule"><input type="checkbox" class="s-rule" value="${k}" ${(st.rulesOff || []).includes(k) ? '' : 'checked'}> <span><b>${n}</b><br><span class="muted">${esc(t)}</span></span></label>`).join('')}</div></div>
       <div class="field"><label for="s-gp">공통 진행 지침 (모든 캐릭터)</label><textarea id="s-gp" rows="6">${escT(st.globalPrompt)}</textarea></div>
       <div class="row"><button class="btn grow" data-act="saveSettings">설정 저장</button><button class="btn ghost" data-act="resetPrompt">지침 기본값</button></div>
     </div>
@@ -2074,7 +2087,7 @@ function readSettingsForm() {
   if ($('#s-base')) st.baseUrl = $('#s-base').value.trim();
   st.temperature = +$('#s-temp').value; st.maxTokens = Math.max(64, +$('#s-max').value || 1500);
   st.contextCount = Math.max(2, +$('#s-ctx').value || 40); st.loreScan = Math.max(1, +$('#s-scan').value || 6);
-  st.globalPrompt = $('#s-gp').value; st.autoMemory = $('#s-automem').checked;
+  st.rulesOff = $$('.s-rule').filter(x => !x.checked).map(x => x.value); st.globalPrompt = $('#s-gp').value; st.autoMemory = $('#s-automem').checked;
 }
 const saveSettings = () => put('meta', S.settings);
 
