@@ -151,6 +151,26 @@ function parseStatusBlock(inner) {
   }
   return secs.filter(s => s.rows.length);
 }
+// 캐릭터 속마음: 답변 앞의 <속마음>…</속마음> 을 떼어 낸다 (스트리밍 중 미완성 포함)
+const INNER_OPEN = '<속마음>', INNER_CLOSE = '</속마음>';
+function splitThought(text) {
+  const t = text.replace(/^\s+/, '');
+  if (!t.startsWith(INNER_OPEN)) { if (INNER_OPEN.startsWith(t) && t) return { thought: '', body: '', pending: true }; return { thought: '', body: text }; }
+  const end = t.indexOf(INNER_CLOSE);
+  if (end < 0) return { thought: t.slice(INNER_OPEN.length).trim(), body: '', pending: true };
+  return { thought: t.slice(INNER_OPEN.length, end).trim(), body: t.slice(end + INNER_CLOSE.length).replace(/^\s+/, '') };
+}
+const innerOn = () => S.settings.inner !== 'off';
+function innerGuide(chat, idx, ch) {
+  const prev = chat.messages.slice(0, idx).reverse().find(m => m.role === 'assistant' && m.thoughts?.[m.sel]);
+  return sub(`[답하기 전 속마음 — 반드시 지킬 형식]
+답변을 쓰기 전에 먼저 ${INNER_OPEN} 와 ${INNER_CLOSE} 사이에 {{char}}의 시점에서 속으로 생각을 정리해. 이 부분은 {{user}}에게 보이지 않는다.
+1. 이해: {{user}}의 방금 말·행동의 겉뜻과 속뜻
+2. 감정: 그걸 받은 {{char}}의 감정과 관계의 변화
+3. 판단: 어떻게 반응할지, 무엇을 드러내고 무엇을 숨길지, 이야기를 어디로 끌고 갈지
+4. 재료: 이번 답에 넣을 행동·표정·감각 묘사, 지난 대화에서 다시 꺼낼 디테일
+짧은 메모로 5~8줄. ${INNER_CLOSE} 로 닫은 뒤 실제 답변을 쓴다. 속마음 문장을 답변에 그대로 옮기지 말고, 정리한 판단을 행동과 대사로 자연스럽게 드러내서 답변을 풍성하게 만든다.${prev ? `\n\n[지난 답변 때 {{char}}의 속마음 — 감정선을 이어 갈 것]\n${prev.thoughts[prev.sel]}` : ''}`, ch);
+}
 function splitStatus(text) {
   text = String(text || '');
   const m = text.match(STATUS_RE);
@@ -804,6 +824,7 @@ async function generate(chat, msg, direction) {
   const prompt = buildPrompt(chat, idx);
   if (msg.cont) prompt.messages.push({ role: 'user', content: sub('(OOC: {{user}}는 이번에 아무 말도 행동도 하지 않는다. {{user}}의 대사·행동을 지어내지 말고, 직전 장면에서 이야기를 자연스럽게 이어서 진행해줘.)', charById(chat.charId)) });
   if (direction?.trim()) prompt.dyn = (prompt.dyn ? prompt.dyn + '\n\n' : '') + `[이번 답변의 방향 — 반드시 반영]\n${sub(direction.trim(), charById(chat.charId))}`;
+  const inner = innerOn(); if (inner) { prompt.dyn = (prompt.dyn ? prompt.dyn + '\n\n' : '') + innerGuide(chat, idx, charById(chat.charId)); prompt.maxTokens = (prompt.maxTokens || S.settings.maxTokens) + 700; }
   placeDyn(prompt);
   if (chat.choiceMode) S.chips = null;
   const ctrl = new AbortController();
@@ -815,14 +836,16 @@ async function generate(chat, msg, direction) {
     const LK = lookOf(ch), delay = Math.max(0, (10 - (LK.typing ?? 10)) * 7);
     const usage = {}, estIn = estPrompt(prompt);
     for await (const piece of streamChat(prompt, ctrl.signal, { maxTokens: prompt.maxTokens, think: S.settings.think, usage })) {
-      out += piece; msg.swipes[msg.sel] = out; if (delay) await new Promise(r => setTimeout(r, delay));
+      out += piece; const sp = inner ? splitThought(out) : { body: out }; msg.swipes[msg.sel] = sp.body; if (delay && !sp.pending) await new Promise(r => setTimeout(r, delay));
       const el = $('#b-' + msg.id);
       if (el) {
         const near = sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140;
-        el.innerHTML = aBodyHTML(sub(splitStatus(out).body, ch), ch);
+        el.innerHTML = sp.pending ? '<span class="muted inner-wait">속으로 생각하는 중…</span>' : aBodyHTML(sub(splitStatus(sp.body).body, ch), ch);
         if (near) sc.scrollTop = sc.scrollHeight;
       }
     }
+    if (inner) { const sp = splitThought(out); if (sp.thought) (msg.thoughts ||= {})[msg.sel] = sp.thought; else if (msg.thoughts) delete msg.thoughts[msg.sel];
+      if (sp.pending) { msg.swipes[msg.sel] = ''; throw new Error('속마음만 쓰고 답변이 끊겼어요. 최대 응답 길이를 늘리거나 다시 생성해 주세요.'); } out = sp.body; msg.swipes[msg.sel] = out; }
     if (!out.trim()) throw new Error('빈 응답이 왔어요. (안전 필터에 걸렸거나, 추론형 모델이라 최대 토큰이 부족할 수 있어요)');
     (msg.usage ||= {})[msg.sel] = await logUsage(usage, estIn, out, 'chat');
   } catch (e) {
@@ -1439,6 +1462,7 @@ function csBody() {
     const sg = (k, opts, v) => `<div class="seg" data-k="${k}">${opts.map(o => `<button type="button" data-act="segPick" data-v="${esc(o)}" class="${o === v ? 'on' : ''}">${esc(o)}</button>`).join('')}</div>`;
     return `<div class="cs-card"><div class="cs-sec">응답 설정</div>
       <div class="field"><label>사고량</label>${segCS('think', [['', '기본'], ['Low', 'Low'], ['Mid', 'Mid'], ['High', 'High']], st.think || '')}<span class="hint">생각하는 모델(o-시리즈·Claude·Gemini 2.5 등)에서만 적용돼요. 높을수록 느리고 비용이 늘어요.</span></div>
+      <div class="field"><label>캐릭터 속마음</label>${segCS('inner', [['', '켜기'], ['off', '끄기']], st.inner || '')}<span class="hint">답하기 전에 캐릭터가 유저 말의 속뜻·자기 감정·반응 방향을 속으로 정리한 뒤 답해요. 화면엔 답만 보이고, 메시지 ⋮ → 속마음 보기로 확인할 수 있어요. 답변마다 출력 토큰이 조금 늘어요.</span></div>
       <div class="field"><label>응답 길이</label>${sg('rLength', ['짧게', '보통', '길게'], r.length)}</div>
       <div class="field"><label>기억 주입량</label>${segCS('memInject', [['낮음', '낮음'], ['보통', '보통'], ['높음', '높음']], st.memInject || '보통')}<span class="hint">현재 상황과 관련된 사건을 최대 ${({ 낮음: 10, 보통: 30, 높음: 80 })[st.memInject || '보통']}개 넣어요.</span></div></div>
       <div class="cs-card"><div class="cs-sec">스타일</div>
@@ -2377,10 +2401,13 @@ const A = {
       <button class="item" data-act="fullEdit" data-id="${d.id}">✏️ 편집</button>
       <button class="item" data-act="bmSheet" data-id="${d.id}">🔖 ${msg.bookmark ? '북마크 수정' : '북마크'}</button>
       <button class="item" data-act="textSel" data-id="${d.id}">📋 텍스트 선택 · 복사</button>
+      ${msg.thoughts?.[msg.sel] ? `<button class="item" data-act="innerView" data-id="${d.id}">💭 속마음 보기</button>` : ''}
       <button class="item" data-act="branchQ" data-id="${d.id}">🌿 여기서 시간선 분기</button>
       <button class="item" data-act="capStart" data-id="${d.id}">📸 캡처</button>
       <button class="item danger" data-act="delMsgQ" data-id="${d.id}">🗑 대화 삭제</button></div>`);
   },
+  innerView: d => { const chat = curChat(), msg = chat.messages.find(m => m.id === d.id), t = msg?.thoughts?.[msg.sel]; if (!t) return;
+    sheet(`💭 ${esc(charById(chat.charId)?.name || '캐릭터')}의 속마음`, `<div class="pad"><p class="muted" style="margin-top:0">이 답변을 쓰기 전에 속으로 정리한 내용이에요. 대화에는 보이지 않아요.</p><div class="inner-box">${esc(t).replace(/\n/g, '<br>')}</div></div>`); },
   branchQ: d => { closeSheet(); A.branch(d); },
   delMsgQ: d => { closeSheet(); A.delMsg(d); },
   fullEdit: d => {
@@ -2450,7 +2477,7 @@ const A = {
   csTab: d => { S.cs.tab = d.v; S.cs.sub = null; openCS(); },
   csSub: d => { S.cs.sub = d.v || null; openCS(); },
   csSet: async d => {
-    if (d.k === 'think' || d.k === 'memInject') { S.settings[d.k] = d.v; await saveSettings(); S.cs.keepY = true; return openCS(); }
+    if (d.k === 'think' || d.k === 'memInject' || d.k === 'inner') { S.settings[d.k] = d.v; await saveSettings(); S.cs.keepY = true; return openCS(); }
     await csSaveLook({ [d.k]: d.v });
   },
   csStep: async d => {

@@ -695,3 +695,9 @@ textarea{resize:vertical;min-height:80px}
 .uc-tbl{display:flex;flex-direction:column;font-size:13px;margin-top:6px}.uc-tbl>div{display:grid;grid-template-columns:1fr 1.4fr 1.2fr;gap:6px;padding:5px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.uc-tbl>div>span:last-child{text-align:right}
 .rules{display:flex;flex-direction:column;gap:6px}.rule{align-items:flex-start;font-size:13px;line-height:1.5}.rule input{margin-top:3px}
 .sty-row{display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid var(--line)}
+
+/* 캐릭터 속마음 */
+.inner-wait { font-style: italic; animation: innerPulse 1.4s ease-in-out infinite; }
+@keyframes innerPulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .inner-wait { animation: none; } }
+.inner-box { background: var(--mint-xl); border-radius: 12px; padding: 12px 14px; line-height: 1.65; white-space: normal; font-size: .95em; }
