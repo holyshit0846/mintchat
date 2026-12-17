@@ -1,0 +1,13 @@
+name = "mintchat-server"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mintchat"
+# 배포 워크플로가 실제 ID로 바꿔 넣는다 (.github/workflows/server.yml)
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# 비밀값 SYNC_TOKEN 은 워크플로가 GitHub Secrets의 MINTCHAT_SERVER_TOKEN 으로 넣는다
