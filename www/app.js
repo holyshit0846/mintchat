@@ -860,14 +860,14 @@ async function generate(chat, msg, direction) {
     if (S.view === 'chat' && S.params.chatId === chat.id) { renderMsgs(false); setSendBtn(); renderChips(); }
     if (out.trim() && lookOf(charById(chat.charId)).haptic !== false) try { navigator.vibrate?.(25); } catch { }
     renderSide();
-    maybeAutoSummarize(chat); maybeCState(chat);
+    maybeAutoSummarize(chat); maybeCState(chat); if (out.trim()) setTimeout(() => maybeDiary(charById(chat.charId)), 3000);
     if (chat.choiceMode && msg.swipes[msg.sel]?.trim() && curChat()?.id === chat.id) suggestReplies();
   }
 }
 // 한 번에 결과만 받는 호출 (추천 답변, 요약, 핸드폰, 마법사)
 async function complete(system, messages, maxTokens = 2500) {
   let out = ''; const usage = {}, estIn = estPrompt({ system, messages });
-  for await (const t of streamChat({ system, messages }, undefined, { maxTokens: Math.max(maxTokens, S.settings.maxTokens), usage })) out += t;
+  for await (const t of streamChat({ system, messages }, undefined, { maxTokens: Math.max(maxTokens, S.settings.maxTokens), usage, aux: true })) out += t;
   logUsage(usage, estIn, out, 'aux');
   if (!out.trim()) throw new Error('빈 응답이 왔어요. 최대 응답 길이를 늘려 보세요.');
   return out;
@@ -922,6 +922,7 @@ function buildPrompt(chat, uptoIdx, task = false) {
   const hist = chat.messages.slice(0, uptoIdx).filter(m => (m.swipes[m.sel] || '').trim());
   const lore = activeLore(ch, hist);
   const mem = chat.memory || {};
+  const ctx = hist.slice(-6).map(m => m.swipes[m.sel] || '').join('\n');
   const sec = (title, body) => body && String(body).trim() ? `[${title}]\n${String(body).trim()}\n` : '';
   const sRule = !task && ch.statusOn ? statusRule(ch) : '';
   const useStatus = !!sRule;
@@ -950,13 +951,14 @@ function buildPrompt(chat, uptoIdx, task = false) {
   ].join('\n'), ch).trim();
   const dyn = sub([
     sec('세계관 세부 설정 (로어북)', lore.map(e => e.content.trim()).join('\n\n')),
+    sec('{{char}}의 장기 기억 (대화방이 바뀌어도 이어지는 기억. 지금 흐름에 맞을 때만 자연스럽게 반영하고 억지로 꺼내지 않는다)', ltmSection(ch, ctx)),
     sec('지금까지의 줄거리 요약', mem.summary),
     sec('현재 세계 상황 (이야기 진행으로 바뀐 것)', mem.world),
     sec('현재 시점', mem.now && [mem.now.date && `날짜: ${mem.now.date}`, mem.now.time && `시각: ${mem.now.time}`, mem.now.place && `장소: ${mem.now.place}`].filter(Boolean).join('\n')),
     mem.cstate?.on ? sec('인물별 현재 상태 (이 상태와 모순되지 않게 연기한다)', cstateText(mem.cstate)) : '',
     sec('이야기 속 주요 개체', (mem.entities || []).slice(-({ 낮음: 15, 보통: 40, 높음: 100 }[S.settings.memInject] || 40)).map(e => `- ${e.name}(${e.kind}): ${e.desc}`).join('\n')),
     sec('아직 풀리지 않은 떡밥 (억지로 말고, 흐름이 맞을 때 자연스럽게 회수하거나 키운다)', (mem.hooks || []).filter(h => !h.done).map(h => `- ${h.text}`).join('\n')),
-    sec('주요 사건 기록', (mem.events || []).slice(-({ 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n')),
+    sec('주요 사건 기록', (() => { const n = { 낮음: 10, 보통: 30, 높음: 80 }[S.settings.memInject] || 30; return pickRelevant(mem.events || [], e => e.title + ' ' + (e.detail || ''), ctx, n, Math.ceil(n / 3)).map(e => `- ${e.title}${e.detail ? ': ' + e.detail : ''}`).join('\n'); })()),
     prevSt ? sec('직전 상태창', statusText(prevSt)) : '',
   ].join('\n'), ch).trim();
   const system = dyn ? sysStable + '\n\n' + dyn : sysStable;
@@ -1002,7 +1004,7 @@ const krw = v => v == null || !S.settings.krwRate ? '' : '₩' + Math.round(v * 
 const money = v => v == null ? '' : `${usd(v)}${S.settings.krwRate ? ` (≈${krw(v)})` : ''}`;
 const dayKey = (t = new Date()) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 async function logUsage(u, estIn, out, kind) {
-  const { model, prov } = cfg();
+  const { model, prov } = cfg(kind === 'aux');
   const rec = { model, prov, in: u.in ?? null, out: u.out ?? null, cached: u.cached || 0, cw: u.cw || 0, think: u.think || 0, est: u.in == null, kind, t: Date.now() };
   if (rec.in == null) rec.in = estIn; if (rec.out == null) rec.out = estTokens(out || '');
   if (typeof u.cost === 'number') rec.cost = u.cost;
@@ -1055,15 +1057,17 @@ async function ensureOk(r) {
   const hint = r.status === 401 || r.status === 403 ? ' — API 키를 확인해 주세요.' : r.status === 404 ? ' — 모델 이름이나 주소를 확인해 주세요.' : r.status === 429 ? ' — 사용량 한도/요금제를 확인해 주세요.' : '';
   const err = new Error(`API 오류 (${r.status}) ${String(msg).slice(0, 300)}${hint}`); err.status = r.status; throw err;
 }
-function cfg() {
-  const st = S.settings, prov = st.provider, P = PROVIDERS[prov];
-  const key = (st.keys[prov] || '').trim(), model = (st.models[prov] || '').trim().replace(/^models\//, '');
+// aux=true 이면 보조 작업용 모델(설정에 있을 때)을 쓴다: 요약·상태창·추천 답변·핸드폰·일기 등
+const auxCfgOn = () => !!(S.settings.aux?.provider && PROVIDERS[S.settings.aux.provider] && (S.settings.aux.model || '').trim());
+function cfg(aux) {
+  const st = S.settings, useAux = aux && auxCfgOn(), prov = useAux ? st.aux.provider : st.provider, P = PROVIDERS[prov];
+  const key = (st.keys[prov] || '').trim(), model = (useAux ? st.aux.model : st.models[prov] || '').trim().replace(/^models\//, '');
   const base = (prov === 'custom' ? st.baseUrl : P.base || '').trim().replace(/\/+$/, '');
-  return { st, prov, P, key, model, base };
+  return { st, prov, P, key, model, base, aux: useAux };
 }
 const THINK = { Low: { effort: 'low', budget: 1024 }, Mid: { effort: 'medium', budget: 4096 }, High: { effort: 'high', budget: 12000 } };
 async function* streamChat(p, signal, opts = {}) {
-  const { st, prov, P, key, model, base } = cfg();
+  const { st, prov, P, key, model, base } = cfg(opts.aux);
   const maxTokens = opts.maxTokens || st.maxTokens;
   if (!model) throw new Error('설정에서 모델을 먼저 입력해 주세요.');
   if (!key && prov !== 'custom') throw new Error('설정에서 API 키를 먼저 입력해 주세요.');
@@ -1193,13 +1197,14 @@ async function summarize(chat, manual) {
   if (end <= from) { if (manual) toast('새로 요약할 대화가 없어요'); return; }
   S.busy['sum' + chat.id] = true; if (manual) toast('대화를 요약하는 중…');
   try {
-    const chunk = chat.messages.slice(from, end).map(m => `${m.role === 'user' ? userName() : ch.name}: ${sub(m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch)}`).join('\n\n');
+    const chunk = chat.messages.slice(from, end).map(m => `${m.role === 'user' ? userName() : ch.name}: ${sub(m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch)}${m.thoughts?.[m.sel] ? `\n(${ch.name}의 속마음: ${m.thoughts[m.sel].replace(/\s*\n\s*/g, ' / ')})` : ''}`).join('\n\n');
     const system = '너는 롤플레이 대화의 기록 담당자다. 이야기를 이어 쓰지 말고, 지시받은 JSON만 출력한다.';
-    const user = `[기존 줄거리 요약]\n${mem.summary || '(없음)'}\n\n[새로 추가된 대화]\n${chunk}\n\n위 내용을 반영해 다음 JSON 하나만 출력해:\n{"summary":"기존 요약과 새 대화를 합친 전체 줄거리 요약. 이야기 속 날짜를 알 수 있으면 [YYYY-MM-DD~MM-DD] 같은 기간 머리말로 구간을 나누고, 각 구간은 '사건 → 사건 → 사건' 형식으로 이어 쓴다. 날짜를 모르면 [초반]·[중반] 같은 머리말을 쓴다. 중요한 관계 변화·약속·비밀·감정 위주, 전체 20문장 이내","now":{"date":"이야기 속 현재 날짜 (모르면 빈칸)","time":"현재 시각 (모르면 빈칸)","place":"현재 장소 (모르면 빈칸)"},"events":[{"title":"새 대화에서 일어난 중요한 사건 (짧은 제목)","detail":"한두 문장 설명"}],"entities":[{"name":"새로 등장했거나 정보가 바뀐 인물·장소·물건·단체 이름","kind":"인물|장소|물건|단체|기타","desc":"이 이야기에서 알려진 내용 한두 문장"}],"hooks":["새 대화에서 생긴, 아직 풀리지 않은 떡밥·복선·약속 (한 문장)"],"resolved":[이번 대화에서 풀린 기존 떡밥 번호]}\nevents에는 새 대화에서 처음 일어난 사건만 0~5개, entities는 0~6개, hooks는 0~3개 넣어. {{char}}와 {{user}} 본인은 entities에 넣지 마.\n[기존 개체]\n${(mem.entities || []).map(e => `${e.name}(${e.kind}): ${e.desc}`).join('\n') || '(없음)'}\n[아직 안 풀린 떡밥]\n${(mem.hooks || []).filter(h => !h.done).map((h, i) => `${i + 1}. ${h.text}`).join('\n') || '(없음)'}`;
-    const j = parseJSONLoose(await complete(system, [{ role: 'user', content: user }], 2000));
+    const user = `[기존 줄거리 요약]\n${mem.summary || '(없음)'}\n\n[새로 추가된 대화]\n${chunk}\n\n위 내용을 반영해 다음 JSON 하나만 출력해:\n{${LTM_JSON_GUIDE},"summary":"기존 요약과 새 대화를 합친 전체 줄거리 요약. 이야기 속 날짜를 알 수 있으면 [YYYY-MM-DD~MM-DD] 같은 기간 머리말로 구간을 나누고, 각 구간은 '사건 → 사건 → 사건' 형식으로 이어 쓴다. 날짜를 모르면 [초반]·[중반] 같은 머리말을 쓴다. 중요한 관계 변화·약속·비밀·감정 위주, 전체 20문장 이내","now":{"date":"이야기 속 현재 날짜 (모르면 빈칸)","time":"현재 시각 (모르면 빈칸)","place":"현재 장소 (모르면 빈칸)"},"events":[{"title":"새 대화에서 일어난 중요한 사건 (짧은 제목)","detail":"한두 문장 설명"}],"entities":[{"name":"새로 등장했거나 정보가 바뀐 인물·장소·물건·단체 이름","kind":"인물|장소|물건|단체|기타","desc":"이 이야기에서 알려진 내용 한두 문장"}],"hooks":["새 대화에서 생긴, 아직 풀리지 않은 떡밥·복선·약속 (한 문장)"],"resolved":[이번 대화에서 풀린 기존 떡밥 번호]}\nevents에는 새 대화에서 처음 일어난 사건만 0~5개, entities는 0~6개, hooks는 0~3개 넣어. ltm은 아래 [이미 있는 장기기억]에 없는 것만 0~5개, 이번 이야기 안에서만 의미 있는 일은 넣지 말고, 약속·이름·고백처럼 절대 잊으면 안 되는 것만 important를 true로 해. {{char}}와 {{user}} 본인은 entities에 넣지 마.\n[기존 개체]\n${(mem.entities || []).map(e => `${e.name}(${e.kind}): ${e.desc}`).join('\n') || '(없음)'}\n[아직 안 풀린 떡밥]\n${(mem.hooks || []).filter(h => !h.done).map((h, i) => `${i + 1}. ${h.text}`).join('\n') || '(없음)'}\n[이미 있는 장기기억]\n${ltmOf(ch).map(x => '- ' + x.text).join('\n') || '(없음)'}`;
+    const j = parseJSONLoose(await complete(system, [{ role: 'user', content: sub(user, ch) }], 2000));
     if (j.summary) mem.summary = String(j.summary).trim();
     for (const e of (j.events || [])) if (e?.title) mem.events.push({ id: uid(), title: String(e.title), detail: String(e.detail || ''), at: end, t: Date.now() });
     mergeMem(mem, j, end);
+    if (mergeLtm(ch, j.ltm, chat.id)) await put('characters', ch);
     mem.upto = end; await saveChat(chat);
     if (manual) toast('기억에 저장했어요');
     if ($('.sheet .inf')) openInfo();
@@ -1244,7 +1249,75 @@ async function updateCState(chat, manual) {
 function maybeCState(chat) { const cs = chat.memory?.cstate; if (cs?.on && chat.messages.length - (cs.at || 0) >= 6) updateCState(chat, false); }
 
 // ================= ⓘ 정보 시트 (월드 · 개체 · 사건 · 떡밥 · 요약 · 미디어) =================
-const INF_TABS = [['world', '월드', '🌐'], ['state', '상태', '💗'], ['ent', '개체', '👥'], ['ev', '사건', '🕒'], ['hook', '떡밥', '🔖'], ['sum', '요약', '📄'], ['media', '미디어', '🖼']];
+const INF_TABS = [['world', '월드', '🌐'], ['state', '상태', '💗'], ['ent', '개체', '👥'], ['ev', '사건', '🕒'], ['hook', '떡밥', '🔖'], ['sum', '요약', '📄'], ['mem', '기억', '🧠'], ['media', '미디어', '🖼']];
+// 관련도: 글자 2개 단위(바이그램)로 최근 대화와 겹치는 정도. 조사가 붙어도 대충 맞는다
+function bigrams(str) { const out = new Set(); for (const w of String(str || '').toLowerCase().split(/[^0-9a-z가-힣]+/)) { if (w.length < 2) continue; for (let i = 0; i < w.length - 1; i++) out.add(w.slice(i, i + 2)); } return out; }
+function relScore(q, text) { const b = bigrams(text); if (!b.size) return 0; let n = 0; for (const g of b) if (q.has(g)) n++; return n / Math.sqrt(b.size); }
+// items 중 n개: 최근 keep개는 무조건, 나머지는 관련도 높은 순 (원래 순서 유지)
+function pickRelevant(items, textOf, ctx, n, keep) {
+  if (items.length <= n) return items;
+  const q = bigrams(ctx), recent = new Set(items.slice(-Math.min(keep, n)));
+  const rest = items.filter(x => !recent.has(x)).map((x, i) => ({ x, i, s: relScore(q, textOf(x)) })).filter(o => o.s > 0)
+    .sort((a, b) => b.s - a.s || b.i - a.i).slice(0, n - recent.size).map(o => o.x);
+  const pick = new Set([...recent, ...rest]); return items.filter(x => pick.has(x));
+}
+const LTM_KINDS = ['유저', '약속', '관계', '감정', '기타'];
+const ltmOf = ch => (ch.ltm ||= []);
+function ltmSection(ch, ctx) {
+  const all = ltmOf(ch); if (!all.length) return '';
+  const lim = { 낮음: 8, 보통: 16, 높음: 32 }[S.settings.memInject] || 16;
+  const pins = all.filter(x => x.pin), rest = pickRelevant(all.filter(x => !x.pin), x => x.text, ctx, lim, Math.ceil(lim / 3));
+  return [...pins, ...rest].map(x => `- (${x.kind || '기타'}) ${x.text}`).join('\n');
+}
+// 새 장기기억 합치기 (거의 같은 문장은 건너뜀). 바뀐 게 있으면 true
+function mergeLtm(ch, arr, src) {
+  const list = ltmOf(ch); let added = 0;
+  for (const e of (Array.isArray(arr) ? arr : [])) {
+    const text = String(e?.text || e || '').trim(); if (!text) continue;
+    const q = bigrams(text); if (list.some(x => { const b = bigrams(x.text); let n = 0; for (const g of b) if (q.has(g)) n++; return n / Math.max(1, Math.min(b.size, q.size)) > 0.8; })) continue;
+    const kind = LTM_KINDS.includes(e?.kind) ? e.kind : '기타';
+    list.push({ id: uid(), text, kind, pin: e?.important === true && (kind === '약속' || kind === '관계' || kind === '유저'), t: Date.now(), src: src || '' }); added++;
+  }
+  return added > 0;
+}
+const LTM_JSON_GUIDE = '"ltm":[{"text":"대화방이 바뀌어도 {{char}}가 계속 기억해야 할 것 한 문장 — {{user}}에 대해 새로 알게 된 사실·취향, 둘 사이의 약속, 관계의 큰 전환점, 오래 남을 감정","kind":"유저|약속|관계|감정|기타","important":true/false}]';
+// ================= 캐릭터 일기 =================
+const dayOf = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const diaryOf = ch => (ch.diary ||= []);
+// 그날(실제 날짜) 이 캐릭터와 나눈 메시지. 시각이 없는 메시지는 바로 앞 메시지의 시각을 따른다
+function msgsOnDay(ch, day) {
+  const out = [];
+  for (const c of S.chats.filter(x => x.charId === ch.id)) { let lt = c.createdAt || 0; for (const m of c.messages) { lt = m.t || lt; if (lt && dayOf(lt) === day && (m.swipes[m.sel] || '').trim()) out.push({ m, t: lt }); } }
+  return out.sort((a, b) => a.t - b.t).map(x => x.m);
+}
+async function writeDiary(ch, day, manual) {
+  const key = 'diary' + ch.id; if (S.busy[key]) return; 
+  const msgs = msgsOnDay(ch, day).slice(-60);
+  if (!msgs.length) { if (manual) toast('이 날 나눈 대화가 없어요', true); return; }
+  S.busy[key] = true; if (manual) toast(`${ch.name}가 일기를 쓰는 중…`);
+  try {
+    const log = msgs.map(m => `${m.role === 'user' ? userName() : ch.name}: ${sub(m.role === 'assistant' ? bodyOf(m.swipes[m.sel]) : m.swipes[m.sel], ch).slice(0, 700)}${m.thoughts?.[m.sel] ? `\n(속마음: ${m.thoughts[m.sel].replace(/\s*\n\s*/g, ' / ')})` : ''}`).join('\n\n');
+    const prev = diaryOf(ch).filter(d => d.day < day).slice(-1)[0];
+    const system = sub(`너는 {{char}}다. 하루를 마치고 혼자 일기를 쓴다. 지시받은 JSON만 출력한다.`, ch);
+    const user = sub(`[{{char}} 설정]\n${[ch.description, ch.personality, ch.speech].filter(Boolean).join('\n').slice(0, 2500)}\n\n[이미 있는 장기기억]\n${ltmOf(ch).map(x => '- ' + x.text).join('\n') || '(없음)'}\n${prev ? `\n[지난 일기 (${prev.day})]\n${prev.text.slice(0, 800)}\n` : ''}\n[${day}에 {{user}}와 나눈 대화 — 괄호 속 속마음은 {{char}}만 아는 것]\n${log}\n\n위 하루를 {{char}}의 1인칭 일기로 써. {{char}}의 말투와 성격 그대로, {{user}}에게 말하지 못한 속마음과 솔직한 감정, 오늘 인상 깊었던 순간, 내일 하고 싶은 것을 담아. 대화를 순서대로 옮겨 적지 말고 {{char}}가 하루를 돌아보며 느낀 것 위주로 400~900자. 다음 JSON 하나만 출력해:\n{"title":"일기 제목 (짧게)","diary":"일기 본문 (문단은 \\n으로)","mood":"오늘 기분 한두 단어",${LTM_JSON_GUIDE}}\nltm은 [이미 있는 장기기억]에 없는 것만 0~3개.`, ch);
+    const j = parseJSONLoose(await complete(system, [{ role: 'user', content: user }], 2500));
+    const text = String(j.diary || '').trim(); if (!text) throw new Error('일기 내용이 비어 있어요');
+    const list = diaryOf(ch), old = list.find(d => d.day === day);
+    const entry = { id: old?.id || uid(), day, title: String(j.title || '').trim(), mood: String(j.mood || '').trim(), text, t: Date.now() };
+    if (old) Object.assign(old, entry); else { list.push(entry); list.sort((a, b) => a.day < b.day ? -1 : 1); }
+    mergeLtm(ch, j.ltm, 'diary:' + day);
+    await put('characters', ch);
+    if (manual) toast('일기를 썼어요');
+    if ($('.sheet .inf')) infRe();
+  } catch (e) { if (manual) toast('일기 쓰기 실패: ' + e.message, true); }
+  finally { delete S.busy[key]; }
+}
+// 오늘 이전에 대화한 날 중 일기가 없는 가장 최근 하루를 쓴다 (한 번에 하루, 최근 7일 안)
+async function maybeDiary(ch) {
+  if (!ch || ch.autoDiary === false) return;
+  const today = dayOf(Date.now()), have = new Set(diaryOf(ch).map(d => d.day));
+  for (let i = 1; i <= 7; i++) { const day = dayOf(Date.now() - i * 864e5); if (day === today || have.has(day)) continue; if (msgsOnDay(ch, day).length >= 4) return writeDiary(ch, day, false); }
+}
 const memOf = chat => { const m = chat.memory || (chat.memory = { summary: '', events: [], upto: 0 }); m.entities ||= []; m.hooks ||= []; m.events ||= []; return m; };
 const infEmpty = (ic, t, act) => `<div class="inf-empty"><div class="ie-ic">${ic}</div><b>${t}</b><span>채팅을 진행하면 자동으로 채워져요</span>${act ? `<button class="btn sm sub" data-act="infAnalyze">지금 대화 분석하기</button>` : ''}</div>`;
 function mediaOf(chat, ch) {
@@ -1286,6 +1359,17 @@ function infBody() {
     const open = mem.hooks.filter(h => !h.done), done = mem.hooks.filter(h => h.done);
     const row = h => `<div class="inf-item hook ${h.done ? 'done' : ''}"><button class="hk" data-act="infHook" data-id="${h.id}" aria-label="${h.done ? '다시 열기' : '풀림으로 표시'}">${h.done ? '✓' : ''}</button><span class="grow">${esc(h.text)}</span><button class="ib" data-act="infHookDel" data-id="${h.id}" aria-label="떡밥 삭제">✕</button></div>`;
     return `<div class="inf-sec">안 풀린 떡밥 <span class="muted">${open.length}</span></div>${open.map(row).join('') || '<p class="hint">모두 풀렸어요.</p>'}${done.length ? `<div class="inf-sec">풀린 떡밥 <span class="muted">${done.length}</span></div>${done.map(row).join('')}` : ''}<p class="hint">안 풀린 떡밥은 AI에게 전달돼 이야기 속에서 자연스럽게 회수하도록 해요.</p>`; }
+  if (tab === 'mem') { const ltm = ltmOf(ch), dia = diaryOf(ch), sub2 = S.inf.mem || 'ltm';
+    const seg = `<div class="seg sm inf-seg"><button class="${sub2 === 'ltm' ? 'on' : ''}" data-act="infMemSeg" data-v="ltm">장기기억 ${ltm.length}</button><button class="${sub2 === 'diary' ? 'on' : ''}" data-act="infMemSeg" data-v="diary">일기 ${dia.length}</button></div>`;
+    if (sub2 === 'diary') { const busy = S.busy['diary' + ch.id];
+      return seg + `<div class="cs-card"><label class="cs-row sw-row"><span>자동 일기<small>대화한 다음 날, ${esc(ch.name)}가 전날 일을 일기로 남겨요 (보조 작업용 모델 사용)</small></span><input type="checkbox" data-act="diaryAuto" ${ch.autoDiary !== false ? 'checked' : ''}></label>
+        <button class="btn sub sm" data-act="diaryNow" ${busy ? 'disabled' : ''}>${busy ? '쓰는 중…' : '✍️ 오늘 일기 지금 쓰게 하기'}</button></div>`
+        + (dia.length ? [...dia].reverse().map((d, i) => `<details class="diary" ${i === 0 ? 'open' : ''}><summary><b class="grow">${esc(d.title || '무제')}</b><span class="muted">${esc(d.day)}${d.mood ? ' · ' + esc(d.mood) : ''}</span></summary><div class="diary-txt">${esc(d.text).replace(/\n/g, '<br>')}</div><div class="row" style="justify-content:flex-end"><button class="btn sm ghost" data-act="diaryRe" data-v="${esc(d.day)}">다시 쓰기</button><button class="btn sm ghost" data-act="diaryDel" data-id="${d.id}">삭제</button></div></details>`).join('')
+          : infEmpty('📔', '아직 일기가 없어요', 0)); }
+    const row = x => `<div class="inf-item ltm ${x.pin ? 'pin' : ''}"><button class="ib" data-act="ltmPin" data-id="${x.id}" aria-label="${x.pin ? '고정 해제' : '고정'}" title="${x.pin ? '고정 해제' : '항상 기억하도록 고정'}">${x.pin ? '📌' : '📍'}</button><span class="grow"><span class="ltm-k">${esc(x.kind || '기타')}</span> ${esc(x.text)}</span><button class="ib" data-act="ltmDel" data-id="${x.id}" aria-label="삭제">✕</button></div>`;
+    const pins = ltm.filter(x => x.pin), rest = ltm.filter(x => !x.pin).reverse();
+    return seg + `<p class="hint" style="margin:4px 2px 10px">${esc(ch.name)}가 모든 대화방에서 이어서 기억하는 내용이에요. 대화를 요약할 때와 일기를 쓸 때 자동으로 쌓여요. 📌 고정한 기억은 항상 넣고, 나머지는 지금 대화와 관련 있는 것부터 골라 넣어요.</p>`
+      + (ltm.length ? `${pins.length ? `<div class="inf-sec">고정 <span class="muted">${pins.length}</span></div>${pins.map(row).join('')}` : ''}<div class="inf-sec">기억 <span class="muted">${rest.length}</span></div>${rest.map(row).join('') || '<p class="hint">고정하지 않은 기억이 없어요.</p>'}` : infEmpty('🧠', '아직 장기기억이 없어요', 0)); }
   if (tab === 'sum') { const left = chat.messages.length - (mem.upto || 0);
     const nw = mem.now || {};
     return `<div class="cs-card"><div class="cs-sec">현재 시점</div><div class="now-row"><input id="now-d" type="text" placeholder="📅 날짜" value="${esc(nw.date || '')}" aria-label="이야기 속 날짜"><input id="now-t" type="text" placeholder="🕒 시각" value="${esc(nw.time || '')}" aria-label="시각"></div><input id="now-p" type="text" placeholder="📍 장소" value="${esc(nw.place || '')}" aria-label="장소"><p class="hint" style="margin:0">요약할 때 자동으로 채워지고, AI가 지금 시점으로 참고해요.</p></div>
@@ -1302,7 +1386,7 @@ function entEdit(e) {
     <div class="row">${e ? `<button class="btn ghost" data-act="infEntDel" data-id="${e.id}">삭제</button>` : ''}<span class="grow"></span><button class="btn ghost" data-act="infBack">취소</button><button class="btn" data-act="infEntSave" data-id="${e?.id || ''}">저장</button></div></div>`);
 }
 function openInfo() {
-  const tab = S.inf.tab, fab = { ent: 'infEntAdd', ev: S.inf.ev === 'bm' ? '' : 'infEvAdd', hook: 'infHookAdd' }[tab];
+  const tab = S.inf.tab, fab = { ent: 'infEntAdd', ev: S.inf.ev === 'bm' ? '' : 'infEvAdd', hook: 'infHookAdd', mem: (S.inf.mem || 'ltm') === 'ltm' ? 'ltmAdd' : '' }[tab];
   const html = `<div class="cs inf"><div class="cs-scroll" id="infScroll">${infBody()}</div>${fab ? `<button class="fab" data-act="${fab}" aria-label="추가">＋</button>` : ''}
     <div class="cs-tabs"><button class="cs-x" data-act="closeSheet" aria-label="닫기">✕</button>${INF_TABS.map(([k, n, i]) => `<button class="${tab === k ? 'on' : ''}" data-act="infTab" data-v="${k}"><span>${i}</span>${n}</button>`).join('')}</div></div>`;
   const open = $('.sheet .inf');
@@ -1464,7 +1548,7 @@ function csBody() {
       <div class="field"><label>사고량</label>${segCS('think', [['', '기본'], ['Low', 'Low'], ['Mid', 'Mid'], ['High', 'High']], st.think || '')}<span class="hint">생각하는 모델(o-시리즈·Claude·Gemini 2.5 등)에서만 적용돼요. 높을수록 느리고 비용이 늘어요.</span></div>
       <div class="field"><label>캐릭터 속마음</label>${segCS('inner', [['', '켜기'], ['off', '끄기']], st.inner || '')}<span class="hint">답하기 전에 캐릭터가 유저 말의 속뜻·자기 감정·반응 방향을 속으로 정리한 뒤 답해요. 화면엔 답만 보이고, 메시지 ⋮ → 속마음 보기로 확인할 수 있어요. 답변마다 출력 토큰이 조금 늘어요.</span></div>
       <div class="field"><label>응답 길이</label>${sg('rLength', ['짧게', '보통', '길게'], r.length)}</div>
-      <div class="field"><label>기억 주입량</label>${segCS('memInject', [['낮음', '낮음'], ['보통', '보통'], ['높음', '높음']], st.memInject || '보통')}<span class="hint">현재 상황과 관련된 사건을 최대 ${({ 낮음: 10, 보통: 30, 높음: 80 })[st.memInject || '보통']}개 넣어요.</span></div></div>
+      <div class="field"><label>기억 주입량</label>${segCS('memInject', [['낮음', '낮음'], ['보통', '보통'], ['높음', '높음']], st.memInject || '보통')}<span class="hint">사건은 최대 ${({ 낮음: 10, 보통: 30, 높음: 80 })[st.memInject || '보통']}개, 장기기억은 고정한 것 + ${({ 낮음: 8, 보통: 16, 높음: 32 })[st.memInject || '보통']}개를 넣어요. 최근 것 일부는 항상, 나머지는 지금 대화와 관련 있는 것부터 골라요.</span></div></div>
       <div class="cs-card"><div class="cs-sec">스타일</div>
       <div class="field"><label>문체 엔진</label><select id="cs-engine">${Object.keys(allEngines()).map(k => `<option ${k === r.engine ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select><span class="hint" id="cs-eng-d">${esc(allEngines()[r.engine] || '')}</span></div>
       <div class="field"><label>나레이션</label>${sg('rNarr', ['기본', '대사 위주', '나레이션 없음'], r.narration)}</div>
@@ -2110,6 +2194,12 @@ VIEWS.settings = m => {
       <button class="btn sub" data-act="testApi" style="width:100%">연결 테스트</button>
     </div>
     <div class="card">
+      <b>보조 작업용 모델</b><p class="muted">요약·장기기억 정리·상태창·추천 답변·핸드폰 엿보기·일기처럼 대화 밖에서 도는 작업만 이 모델로 보내요. 비워 두면 위의 대화 모델을 그대로 써요. 무료 모델을 넣으면 비용을 아낄 수 있어요.</p>
+      <div class="field"><label for="s-auxprov">제공사</label><select id="s-auxprov"><option value="">대화 모델과 같게</option>${Object.entries(PROVIDERS).map(([k, v]) => `<option value="${k}" ${k === st.aux?.provider ? 'selected' : ''}>${v.name}</option>`).join('')}</select></div>
+      <div class="field"><label for="s-auxmodel">모델 ID</label><input type="text" id="s-auxmodel" value="${esc(st.aux?.model || '')}" placeholder="예: gemini-3.5-flash-lite"></div>
+      <div class="field"><label for="s-auxkey">이 제공사의 API 키</label><input type="password" id="s-auxkey" autocomplete="off" value="${esc(st.aux?.provider ? st.keys[st.aux.provider] || '' : '')}" placeholder="대화 모델과 같은 제공사면 비워 둬도 돼요"><span class="hint">제공사별로 저장돼요. 같은 제공사의 키를 위에서 바꾸면 여기도 같이 바뀌어요. 직접 입력 서버는 위의 서버 주소를 함께 써요.</span></div>
+    </div>
+    <div class="card">
       <div class="field"><label for="s-temp">창의성 (temperature): <span id="tempv">${st.temperature}</span></label><input type="range" id="s-temp" min="0" max="2" step="0.05" value="${st.temperature}"><span class="hint">높을수록 다양하고 낮을수록 안정적이에요. Claude는 최대 1로 적용돼요.</span></div>
       <div class="field"><label for="s-max">최대 응답 길이 (토큰)</label><input type="number" id="s-max" min="64" max="64000" value="${st.maxTokens}"><span class="hint">추론형 모델은 생각하는 데도 토큰을 써서, 답이 비거나 잘리면 늘려 주세요.</span></div>
       <div class="field"><label for="s-ctx">기억할 최근 메시지 수</label><input type="number" id="s-ctx" min="2" max="500" value="${st.contextCount}"><span class="hint">이보다 오래된 대화는 자동 요약으로 기억해요.</span></div>
@@ -2153,6 +2243,8 @@ function readSettingsForm() {
   const st = S.settings, prov = st.provider;
   st.allAdult = $('#s-adult').checked; st.keys[prov] = $('#s-key').value.trim(); st.models[prov] = $('#s-model').value.trim(); rememberModel(prov, st.models[prov]);
   if ($('#s-base')) st.baseUrl = $('#s-base').value.trim();
+  if ($('#s-auxprov')) { const ap = $('#s-auxprov').value, am = $('#s-auxmodel').value.trim(), ak = $('#s-auxkey').value.trim();
+    st.aux = ap ? { provider: ap, model: am } : null; if (ap && ak && ap !== prov) st.keys[ap] = ak; else if (ap && ak && ap === prov && !st.keys[prov]) st.keys[prov] = ak; }
   st.temperature = +$('#s-temp').value; st.maxTokens = Math.max(64, +$('#s-max').value || 1500);
   st.contextCount = Math.max(2, +$('#s-ctx').value || 40); st.loreScan = Math.max(1, +$('#s-scan').value || 6);
   st.rulesOff = $$('.s-rule').filter(x => !x.checked).map(x => x.value); st.globalPrompt = $('#s-gp').value; st.autoMemory = $('#s-automem').checked;
@@ -2523,6 +2615,15 @@ const A = {
   infBack: () => { closeSheet(); openInfo(); },
   infTab: d => { S.inf.tab = d.v; openInfo(); },
   infEvSeg: d => { S.inf.ev = d.v; openInfo(); },
+  infMemSeg: d => { S.inf.mem = d.v; openInfo(); },
+  ltmAdd: async () => { const ch = charById(curChat().charId), t = prompt(`${ch.name}가 계속 기억할 내용 (예: 초야는 민트색을 좋아한다)`); if (!t?.trim()) return;
+    ltmOf(ch).push({ id: uid(), text: t.trim(), kind: '유저', pin: true, t: Date.now(), src: 'manual' }); await put('characters', ch); infRe(); },
+  ltmPin: async d => { const ch = charById(curChat().charId), x = ltmOf(ch).find(y => y.id === d.id); if (x) { x.pin = !x.pin; await put('characters', ch); } infRe(); },
+  ltmDel: async d => { const ch = charById(curChat().charId); ch.ltm = ltmOf(ch).filter(y => y.id !== d.id); await put('characters', ch); infRe(); },
+  diaryNow: async () => { const ch = charById(curChat().charId); await writeDiary(ch, dayOf(Date.now()), true); infRe(); },
+  diaryRe: async d => { if (!confirm('이 날 일기를 새로 쓸까요? 지금 일기는 바뀌어요.')) return; const ch = charById(curChat().charId); await writeDiary(ch, d.v, true); infRe(); },
+  diaryDel: async d => { if (!confirm('이 일기를 삭제할까요?')) return; const ch = charById(curChat().charId); ch.diary = diaryOf(ch).filter(x => x.id !== d.id); await put('characters', ch); infRe(); },
+  diaryAuto: async () => { const ch = charById(curChat().charId); ch.autoDiary = ch.autoDiary === false; await put('characters', ch); infRe(); },
   infAnalyze: async () => { const chat = curChat(); if (!chat.messages.length) return toast('분석할 대화가 없어요', true); memOf(chat).upto = Math.min(memOf(chat).upto || 0, chat.messages.length - 1); await summarize(chat, true); openInfo(); },
   infWorldSave: async () => { const chat = curChat(); memOf(chat).world = $('#inf-world').value; await saveChat(chat); toast('세계 상황을 저장했어요'); },
   infSumSave: async () => { const chat = curChat(); const mm = memOf(chat); mm.now = { date: $('#now-d').value.trim(), time: $('#now-t').value.trim(), place: $('#now-p').value.trim() }; mm.summary = $('#memSum').value; await saveChat(chat); toast('요약을 저장했어요'); },

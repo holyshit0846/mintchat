@@ -701,3 +701,13 @@ textarea{resize:vertical;min-height:80px}
 @keyframes innerPulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .inner-wait { animation: none; } }
 .inner-box { background: var(--mint-xl); border-radius: 12px; padding: 12px 14px; line-height: 1.65; white-space: normal; font-size: .95em; }
+
+/* 장기기억 · 일기 */
+.inf-item.ltm{align-items:flex-start;gap:6px}
+.inf-item.ltm .grow{line-height:1.55;padding-top:6px}
+.inf-item.ltm.pin{background:var(--mint-xl)}
+.ltm-k{display:inline-block;font-size:11px;font-weight:700;color:var(--mint-d);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:0 7px;margin-right:2px;vertical-align:1px}
+.diary{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:8px 0}
+.diary summary{display:flex;gap:8px;align-items:baseline;cursor:pointer;list-style:none}
+.diary summary::-webkit-details-marker{display:none}
+.diary-txt{margin:10px 0 6px;line-height:1.8;white-space:normal}
