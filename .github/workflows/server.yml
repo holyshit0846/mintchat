@@ -1,0 +1,60 @@
+name: 서버 배포 (Cloudflare)
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', '.github/workflows/server.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SYNC_TOKEN: ${{ secrets.MINTCHAT_SERVER_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: 비밀값 확인
+        run: |
+          missing=""
+          [ -z "$CLOUDFLARE_API_TOKEN" ] && missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -z "$CLOUDFLARE_ACCOUNT_ID" ] && missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -z "$SYNC_TOKEN" ] && missing="$missing MINTCHAT_SERVER_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::GitHub Settings → Secrets and variables → Actions 에 다음 값을 넣어 주세요:$missing"
+            exit 1
+          fi
+
+      - run: npm install --no-audit --no-fund
+
+      - name: D1 데이터베이스 준비 (없으면 만들기)
+        run: |
+          find_id() { npx wrangler d1 list --json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);const d=a.find(x=>x.name==='mintchat');process.stdout.write(d?d.uuid:'')})"; }
+          ID=$(find_id)
+          if [ -z "$ID" ]; then npx wrangler d1 create mintchat; ID=$(find_id); fi
+          if [ -z "$ID" ]; then echo "::error::D1 데이터베이스를 만들거나 찾지 못했어요. API 토큰에 D1 편집 권한이 있는지 확인해 주세요."; exit 1; fi
+          sed -i "s/00000000-0000-0000-0000-000000000000/$ID/" wrangler.toml
+
+      - name: 표 만들기·업데이트
+        run: npx wrangler d1 migrations apply mintchat --remote
+
+      - name: 배포
+        run: |
+          npx wrangler deploy 2>&1 | tee deploy.log
+          URL=$(grep -o 'https://[^ ]*workers\.dev' deploy.log | head -1)
+          echo "### 민트챗 서버 주소" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "${URL:-주소를 찾지 못했어요. 배포 로그를 확인해 주세요.}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 서버 비밀번호 등록
+        run: printf '%s' "$SYNC_TOKEN" | npx wrangler secret put SYNC_TOKEN
